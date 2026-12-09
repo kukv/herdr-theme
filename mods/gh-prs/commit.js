@@ -1,10 +1,10 @@
 import { div, svg } from "gpui-kit";
-import { ScrollHandle, h_flex, v_flex } from "gpui-base";
+import { VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
-import { renderPatch } from "./diff.js";
-import { renderTree, scrollToCard, treeToggle } from "./tree.js";
-import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
-import { MAX_FILE_LINES, OPEN_BUDGET, collapsedFiles, openCard, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
+import { diffViewWidth, fileRowIndex, renderDiffList } from "./diff.js";
+import { renderTree, treeToggle } from "./tree.js";
+import { loadErrorView, loadingView } from "./card.js";
+import { commitArgs, contentWidth, diffRows, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
 
@@ -12,7 +12,9 @@ const COMMIT_TIMEOUT = 60000;
 export function initCommitTab(view, p, cx) {
   view.commit = {
     repo: p.repo, sha: p.sha, phase: "loading", data: null, message: "", collapsed: new Set(),
-    tree: { collapsed: new Set(), hidden: false }, scroll: ScrollHandle.new(),
+    tree: { collapsed: new Set(), hidden: false },
+    // diff の仮想リスト。rows は diffRows の行（開閉で作り直す）
+    list: { viewWidth: 0, shift: false, handle: VirtualListScrollHandle.new() }, rows: null,
   };
   loadCommit(view, cx);
 }
@@ -31,9 +33,11 @@ function loadCommit(view, cx) {
     if (r.state === "ok") {
       try {
         c.data = parseCommitFiles(r.stdout);
-        c.collapsed = collapsedFiles(c.data.files, OPEN_BUDGET, MAX_FILE_LINES);
-        // diff の行は読み込み時に 1 回だけ作る
-        c.patches = c.data.files.map((f) => limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES));
+        c.collapsed = new Set();
+        // diff の行と中身の幅は読み込み時に 1 回だけ作る
+        c.patches = c.data.files.map((f) => numberedPatchLines(f.patch));
+        c.textWidth = contentWidth(c.patches, 0);
+        c.rows = null;
         c.phase = "ready";
       } catch {
         c.phase = "error";
@@ -73,35 +77,30 @@ function header(view) {
       .child(div().text_color(t.ansi1).child(`−${d.deletions}`)));
 }
 
-function fileCard(view, f, i) {
-  const t = theme();
-  const c = view.commit;
-  const open = !c.collapsed.has(i);
-  return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(fileCardHeader({
-      id: `gh-prs-file-${i}`, file: f, open,
-      onToggle: (cx) => {
-        if (open) c.collapsed.add(i);
-        else openCommitCard(c, i);
-        cx.notify();
-      },
-    }))
-    .when(open, (el) => el.child(renderPatch({
-      id: `gh-prs-patch-${i}`,
-      ...c.patches[i],
-      moreUrl: c.data.url,
-    })));
+function commitRows(c) {
+  if (c.rows === null) {
+    c.rows = diffRows({
+      files: c.data.files, patches: c.patches, collapsed: c.collapsed,
+      drafts: [], outdated: new Set(), threads: [], width: diffViewWidth(c.list),
+    });
+  }
+  return c.rows;
 }
 
-// カードを開く。開いている行の合計が OPEN_BUDGET を超えるなら、遠いカードを閉じる（描画の時間切れを防ぐ）
-function openCommitCard(c, i) {
-  c.collapsed = openCard(c.patches.map((p) => p.lines.length), c.collapsed, i, OPEN_BUDGET);
-}
-
-// ツリーで選んだファイルのカードを開き、その見出しが上に来るまでスクロールする
+// ツリーで選んだファイルを開き、その見出しが上に来るまでスクロールする
 function showFile(c, i, cx) {
-  openCommitCard(c, i);
-  scrollToCard(c.scroll, c.data.files.length, i, cx);
+  c.collapsed.delete(i);
+  c.rows = null;
+  c.list.handle.scroll_to_item(fileRowIndex(commitRows(c), i), "top");
+  cx.notify();
+}
+
+function clickRow(c, row, cx) {
+  if (row.kind !== "file") return;
+  if (row.open) c.collapsed.add(row.file);
+  else c.collapsed.delete(row.file);
+  c.rows = null;
+  cx.notify();
 }
 
 // コミットの画面: 見出しと、左にファイルのツリー、右に変更ファイルごとの diff
@@ -123,8 +122,13 @@ export function renderCommitTab(view, _cx) {
         idPrefix: "gh-prs-commit",
         onFile: (i, cx) => showFile(c, i, cx),
       })))
-      // scroll_to_item はカードの位置で数えるので、カードを直接の子にする
-      .child(v_flex().id("gh-prs-commit-files").flex_1().min_w(0).h_full().track_scroll(c.scroll)
-        .overflow_y_scrollbar().p(14).gap(10)
-        .children(c.data.files.map((f, i) => fileCard(view, f, i)))));
+      .child(renderDiffList({
+        id: "gh-prs-commit-diff", list: c.list, files: c.data.files, rows: commitRows(c),
+        width: Math.max(diffViewWidth(c.list), c.textWidth),
+        onClick: (row, _shift, cx) => clickRow(c, row, cx),
+        onResize: () => {
+          c.rows = null;
+        },
+        noPatchText: () => "No diff to show (binary or too large).",
+      })));
 }

@@ -225,7 +225,7 @@ function thread(view, th, now) {
     .child(div().px(10).py(6).bg(t.raised).border_b_1().border_color(t.border).text_size(11)
       .text_color(t.muted).font_family(mono).truncate().child(threadWhere(th)))
     .when(hunk.length > 0, (el) => el.child(div().border_b_1().border_color(t.border)
-      .child(renderPatch({ id: `gh-prs-thread-hunk-${th.id}`, lines: hunk, hidden: 0, moreUrl: "" }))))
+      .child(renderPatch({ id: `gh-prs-thread-hunk-${th.id}`, lines: hunk }))))
     .child(v_flex().p(10).gap(10)
       .children(th.comments.map((c, i) => commentItem(`gh-prs-t-${th.id}-${i}`, c, now, null)))
       .when(!th.resolved && reply !== undefined, (el) => el

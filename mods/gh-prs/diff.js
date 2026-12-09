@@ -1,16 +1,17 @@
-import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
-import { exec, settings, theme } from "herdr";
+import { div, svg } from "gpui-kit";
+import { Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
+import { settings, theme } from "herdr";
 import { DIFF_ALPHA, tintBg } from "./model.js";
 
-// コメントを付けられる行（hunk 見出しと note は付けられない）
-const COMMENTABLE = new Set(["add", "del", "context"]);
+// 表示幅を測る前の最初のフレームで使う幅
+const DEFAULT_WIDTH = 800;
 
 function numberCell(n, t) {
   return div().flex_none().w(48).px(8).text_right().text_color(t.muted).child(n === null ? "" : String(n));
 }
 
-function lineRow(id, l, i, onLineClick, selected) {
+// diff の 1 行: [旧番号][新番号][記号][本文]。selected は選択中の色、pointer はクリックできる行の印
+function lineRow(l, { selected = false, pointer = false } = {}) {
   const t = theme();
   const row = h_flex().items_start().min_w_full();
   if (l.kind === "hunk" || l.kind === "note") {
@@ -24,41 +25,95 @@ function lineRow(id, l, i, onLineClick, selected) {
     .when(l.kind === "add", (el) => el.bg(tintBg(t.ansi2, DIFF_ALPHA)))
     .when(l.kind === "del", (el) => el.bg(tintBg(t.ansi1, DIFF_ALPHA)))
     .when(selected, (el) => el.bg(tintBg(t.accent, 0.3)))
-    .when(onLineClick !== undefined && COMMENTABLE.has(l.kind), (el) => el.id(`${id}-line-${i}`).cursor_pointer()
-      .on_click((e, cx) => onLineClick(l, i, cx, e)))
+    .when(pointer, (el) => el.cursor_pointer())
     .child(numberCell(l.oldLine, t))
     .child(numberCell(l.newLine, t))
     .child(div().flex_none().w(16).text_color(sign).child(l.text.slice(0, 1) || " "))
     .child(div().pr(12).whitespace_nowrap().text_color(t.foreground).child(body === "" ? " " : body));
 }
 
-// diff 1 ファイル分。行は [旧番号][新番号][記号][本文]。長い行は横にスクロールする。
-// rowExtra は行の直後に差し込む要素（レビューの入力欄など）、onLineClick はコメントできる行のクリック、
-// selected(i) が true の行は選択中の色にする（範囲コメント）
-export function renderPatch({ id, lines, hidden, moreUrl, rowExtra, onLineClick, selected }) {
+function monoLines(el) {
+  return el.font_family(String(settings().font_family)).text_size(11.5).line_height("18px");
+}
+
+// 数行の diff（Overview の会話のスレッドの hunk）。長い行は横にスクロールする
+export function renderPatch({ id, lines }) {
   const t = theme();
   if (lines.length === 0) {
     return div().px(12).py(8).text_size(12).text_color(t.muted).child("No diff to show (binary or too large).");
   }
-  // 横にスクロールする行のまとまり。rowExtra の要素はまとまりの外に置き、長い行と一緒に横へ流れないようにする
-  const scrolled = (rows, n) => h_flex().id(n === 0 ? id : `${id}-part-${n}`).items_start().overflow_x_scrollbar()
-    .bg(t.background).font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
-    .child(v_flex().flex_none().min_w_full().children(rows));
-  const parts = [];
-  let rows = [];
-  lines.forEach((l, i) => {
-    rows.push(lineRow(id, l, i, onLineClick, selected?.(i) === true));
-    const extra = rowExtra?.(l, i) ?? null;
-    if (extra !== null) {
-      parts.push(scrolled(rows, parts.length), extra);
-      rows = [];
+  return monoLines(h_flex().id(id).items_start().overflow_x_scrollbar().bg(t.background))
+    .child(v_flex().flex_none().min_w_full().children(lines.map((l) => lineRow(l))));
+}
+
+// ファイルの見出しの行（クリックで開閉）。中身は表示幅に収め、横にスクロールしても背景だけが続く
+function fileRow(row, file, width) {
+  const t = theme();
+  const name = file.previous ? `${file.previous} → ${file.path}` : file.path;
+  return h_flex().w_full().h(row.height).bg(t.raised).border_t_1().border_b_1().border_color(t.border).cursor_pointer()
+    .child(h_flex().flex_none().w(width).h_full().px(12).gap(8).items_center()
+      .child(svg(`mods/gh-prs/${row.open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().font_family(String(settings().font_family)).text_size(12).child(name))
+      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(file.status))
+      .child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${file.additions}`))
+      .child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${file.deletions}`)));
+}
+
+// diff の表示幅（list.viewWidth）を返す。測る前は DEFAULT_WIDTH
+export function diffViewWidth(list) {
+  return list.viewWidth > 0 ? list.viewWidth : DEFAULT_WIDTH;
+}
+
+// 変更ファイルの diff を 1 つの仮想リストで描く（コミットのタブとレビューのタブ）。
+// list は { viewWidth, shift, handle }（handle は VirtualListScrollHandle）で、表示幅と直前の押下の Shift をここに覚える。
+// rows は diffRows の行、width は diff の中身の幅（contentWidth）。長い行は diff 全体の 1 つの横スクロールで読む。
+// onClick(row, shift, cx) は行のクリック、onResize(cx) は表示幅が変わったとき。
+// noPatchText は diff のないファイルの文言、renderComment(row, width) は thread / draft の行の中身、
+// selected(row) / pointer(row) は行の選択中の色とクリックできる印
+export function renderDiffList({ id, list, files, rows, width, onClick, onResize, noPatchText, renderComment, selected, pointer }) {
+  const t = theme();
+  const view = diffViewWidth(list);
+  const renderRow = (row) => {
+    if (row.kind === "gap") return div().w_full().h(row.height).bg(t.surface);
+    if (row.kind === "file") return fileRow(row, files[row.file], view);
+    if (row.kind === "notice") {
+      return h_flex().w(view).h(row.height).px(12).items_center().text_size(12).text_color(t.muted)
+        .child(noPatchText(row));
     }
-  });
-  if (rows.length > 0) parts.push(scrolled(rows, parts.length));
-  return v_flex()
-    .children(parts)
-    .when(hidden > 0, (el) => el.child(div().px(12).py(8).text_size(12)
-      .child(div().id(`${id}-more`).text_color(t.accent).cursor_pointer()
-        .on_click(() => exec("open", [moreUrl]).catch(() => {}))
-        .child(`${hidden} more lines — view on GitHub ↗`))));
+    if (row.kind === "hunk" || row.kind === "line") {
+      return monoLines(lineRow(row.line, { selected: selected?.(row) === true, pointer: pointer?.(row) === true })
+        .w_full().h(row.height));
+    }
+    return div().w(view).h(row.height).overflow_hidden().child(renderComment(row, view));
+  };
+  const listId = `${id}-rows`;
+  return div().id(id).relative().flex_1().min_w(0).h_full().bg(t.background)
+    .on_size_change((size, cx) => {
+      const w = Math.floor(size.width / (Number(settings().zoom) || 1));
+      if (w === list.viewWidth) return;
+      list.viewWidth = w;
+      onResize(cx);
+      cx.notify();
+    })
+    // on_item_click には修飾キーが来ないので、押下の時点の Shift を覚えておく
+    .on_mouse_down("left", (e) => {
+      list.shift = e.modifiers.shift;
+    })
+    .child(h_flex().id(`${id}-x`).size_full().overflow_x_scrollbar()
+      .child(v_flex().relative().flex_none().w(width).h_full()
+        .child(v_virtual_list(listId, rows.length, rows.map((r) => r.height), (i) => rows[i].key,
+          (range) => rows.slice(range.start, range.end).map(renderRow))
+          .track_scroll(list.handle)
+          .on_item_click((key, cx) => {
+            const row = rows.find((r) => r.key === key);
+            if (row) onClick(row, list.shift === true, cx);
+          })
+          .size_full())))
+    // 縦のスクロールバーは横スクロールの外に置き、横に流しても見えるようにする
+    .child(Scrollbar.vertical(listId).absolute().inset_0());
+}
+
+// rows のうち、ファイル index の見出しの行の位置
+export function fileRowIndex(rows, index) {
+  return rows.findIndex((r) => r.key === `f:${index}`);
 }

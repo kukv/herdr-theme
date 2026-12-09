@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
-import { Radio, ScrollHandle, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { Radio, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, setShared, shared, theme } from "herdr";
-import { renderPatch } from "./diff.js";
-import { renderTree, scrollToCard, treeToggle } from "./tree.js";
-import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
+import { diffViewWidth, renderDiffList, scrollToFile } from "./diff.js";
+import { renderTree, treeToggle } from "./tree.js";
+import { loadErrorView, loadingView } from "./card.js";
 import { button } from "./ui.js";
 import {
-  MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, openCard, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
+  REVIEW_HEAD_QUERY, canSubmitReview, contentWidth, diffRows, draftKey, dropDraft, dropDrafts, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
   rangePosition, relativeTime, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
@@ -19,10 +19,12 @@ const EVENT_LABELS = { COMMENT: "Comment", APPROVE: "Approve", REQUEST_CHANGES: 
 export function initReviewTab(view, p, cx) {
   view.review = {
     repo: p.repo, number: p.number, phase: "loading", message: "", gen: 0,
-    head: null, files: [], collapsed: new Set(), tree: { collapsed: new Set(), hidden: false }, scroll: ScrollHandle.new(),
+    head: null, files: [], collapsed: new Set(), tree: { collapsed: new Set(), hidden: false },
+    // diff の仮想リスト。rows は diffRows の行（開閉・書き溜め・スレッド・表示幅が変わったら作り直す）
+    list: { viewWidth: 0, shift: false, handle: VirtualListScrollHandle.new() }, rows: null,
     // drafts は書き溜め、outdated は今の diff に行がない書き溜めの id、pushed は保存後に push されたか
     drafts: [], outdated: new Set(), pushed: false,
-    // compose は開いている入力欄の位置（id は編集中の書き溜め、新しいコメントなら null）
+    // compose は下部の入力欄の位置（id は編集中の書き溜め、新しいコメントなら null）
     compose: null,
     event: "COMMENT", confirm: false, confirmGen: 0, busy: false, error: "", submitted: false,
   };
@@ -81,14 +83,14 @@ function loadReview(view, cx) {
     if (res.state === "ok") {
       r.head = res.head;
       r.files = res.files;
-      // diff の行は読み込み時に 1 回だけ作る（描画のたびに作ると、大きな PR で描画が時間切れになる）
-      r.patches = res.files.map((f) => limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES));
+      // diff の行と中身の幅は読み込み時に 1 回だけ作る（描画のたびに作ると、大きな PR で描画が遅くなる）
+      r.patches = res.files.map((f) => numberedPatchLines(f.patch));
+      r.textWidth = contentWidth(r.patches, 0);
+      r.collapsed = new Set();
       const saved = savedDrafts(shared(draftKey(r.repo, r.number)));
-      r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES, new Set([...saved.comments.map((d) => d.path), ...res.head.threads.map((th) => th.path)]));
       if (!reviewEvents(res.head.viewerDidAuthor).includes(r.event)) r.event = "COMMENT";
       useDrafts(r, saved);
-      r.phase = "ready";
-    } else {
+      r.phase = "ready";    } else {
       r.phase = res.state;
       r.message = res.message ?? "";
     }
@@ -109,19 +111,26 @@ function refreshThreads(view, cx) {
     }
     if (r.gen !== gen || !a.head) return;
     r.head = { ...r.head, threads: a.head.threads };
+    r.rows = null;
     cx.notify();
   });
-}
-
-// カードを開く。開いている行の合計が OPEN_BUDGET を超えるなら、遠いカードを閉じる
-function openReviewCard(r, i) {
-  r.collapsed = openCard(r.patches.map((p) => p.lines.length), r.collapsed, i, OPEN_BUDGET);
 }
 
 function useDrafts(r, saved) {
   r.drafts = saved.comments;
   r.outdated = outdatedDrafts(saved.comments, r.files);
   r.pushed = saved.comments.length > 0 && saved.headRefOid !== null && saved.headRefOid !== r.head.headRefOid;
+  r.rows = null;
+}
+
+function reviewRows(r) {
+  if (r.rows === null) {
+    r.rows = diffRows({
+      files: r.files, patches: r.patches, collapsed: r.collapsed,
+      drafts: r.drafts, outdated: r.outdated, threads: r.head.threads, width: diffViewWidth(r.list),
+    });
+  }
+  return r.rows;
 }
 
 // 書き溜めを変えて保存する。ほかのタブが書いた分を消さないよう、shared を読み直してから change をかける
@@ -136,11 +145,11 @@ function saveDrafts(view, change) {
   r.submitted = false;
 }
 
-// pos は行の位置（範囲なら startLine / startSide も）。from / to は選んだ行の番号（ファイルの diff の中の位置）で、
-// Shift クリックで範囲を広げるときの起点と、選択中の色に使う。編集で開いたときは null
-function openCompose(view, pos, draft, cx, from = null, to = from) {
+// 下部の入力欄を開く。pos は行の位置（範囲なら startLine / startSide も）。file / from / to は選んだ行のファイルの番号と
+// 行の番号（ファイルの diff の中の位置）で、Shift クリックで範囲を広げるときの起点と、選択中の色に使う。編集で開いたときは null
+function openCompose(view, pos, draft, cx, file = null, from = null, to = from) {
   const r = view.review;
-  r.compose = { ...pos, id: draft?.id ?? null, from, to };
+  r.compose = { ...pos, id: draft?.id ?? null, file, from, to };
   r.confirm = false;
   view.lineBox.set_value(draft?.body ?? "");
   view.lineBox.focus();
@@ -176,24 +185,47 @@ function draftPos(d) {
   return d.startLine === undefined ? p : { ...p, startLine: d.startLine, startSide: d.startSide };
 }
 
-// 行のクリック。Shift を押しながらなら、開いている入力欄（新しいコメント）の起点からその行までを範囲にする。
+// 行のクリック（file はファイルの番号、i はその diff の中の行の番号）。Shift を押しながらなら、
+// 開いている入力欄（新しいコメント）の起点からその行までを範囲にする。
 // 範囲にできない（別のファイル、hunk をまたぐ）ときや Shift なしは、その行だけを選び直す
-function clickLine(view, f, lines, i, cx, e) {
+function clickLine(view, file, i, shift, cx) {
   const r = view.review;
+  const f = r.files[file];
+  const lines = r.patches[file];
   const c = r.compose;
-  if (e?.modifiers?.shift && c !== null && c.id === null && c.path === f.path && c.from !== null) {
+  if (shift && c !== null && c.id === null && c.file === file && c.from !== null) {
     const pos = rangePosition(lines, c.from, i);
     if (pos) {
-      r.compose = { path: f.path, ...pos, id: null, from: c.from, to: i };
+      r.compose = { path: f.path, ...pos, id: null, file, from: c.from, to: i };
       cx.notify();
       return;
     }
   }
-  openCompose(view, { path: f.path, ...reviewPosition(lines[i]) }, null, cx, i);
+  openCompose(view, { path: f.path, ...reviewPosition(lines[i]) }, null, cx, file, i);
 }
 
-function samePos(a, b) {
-  return a.path === b.path && a.line === b.line && a.side === b.side;
+// 仮想リストの行のクリック: 見出しは開閉、diff の行は入力欄、書き溜めはその編集
+function clickRow(view, row, shift, cx) {
+  const r = view.review;
+  if (row.kind === "file") {
+    if (row.open) r.collapsed.add(row.file);
+    else r.collapsed.delete(row.file);
+    r.rows = null;
+    cx.notify();
+  } else if (row.kind === "line") {
+    // 閉じた PR には送れないので、行のクリックで入力欄を開かない
+    if (r.head.state === "OPEN" && reviewPosition(row.line)) clickLine(view, row.file, row.index, shift, cx);
+  } else if (row.kind === "draft") {
+    openCompose(view, draftPos(row.draft), row.draft, cx);
+  }
+}
+
+// ツリーで選んだファイルを開き、その見出しが上に来るまでスクロールする
+function showFile(r, i, cx) {
+  r.collapsed.delete(i);
+  r.rows = null;
+  scrollToFile(r.list, reviewRows(r), i);
+  cx.notify();
 }
 
 function header(view) {
@@ -223,11 +255,12 @@ function notice(text, color) {
     .text_size(12).line_height("18px").text_color(color).child(text);
 }
 
-// 書き溜め 1 件。outdated のときは印と行を出し、編集はさせない（送信に含めないため）。OPEN でない PR でも編集はさせない（Delete は残す）
-function draftItem(view, d, outdated) {
+// 書き溜め 1 件。outdated のときは印と行を出す。editing は下部の欄で編集中か、action は見出しの右に置くボタン。
+// 高さは model.js の draftHeight と合わせる（見出し 18、間 4、本文の行の高さ 19）
+function draftView(d, outdated, { editing = false, action = null } = {}) {
   const t = theme();
-  return v_flex().gap(4).px(12).py(8).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
-    .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
+  return v_flex().gap(4).px(12).py(8).border_t_1().border_b_1().border_color(editing ? t.accent : t.border).bg(t.surface)
+    .child(h_flex().h(18).gap(6).items_center().text_size(11.5).text_color(t.muted)
       .child(svg("mods/gh-prs/comment.svg").flex_none().size(12))
       .child(div().child("Pending"))
       .when(d.startLine !== undefined, (el) => el.child(div().child(`Lines ${d.startLine}–${d.line}`)))
@@ -235,100 +268,52 @@ function draftItem(view, d, outdated) {
         .child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated"))
         .child(div().font_family(String(settings().font_family)).child(`${d.path}:${d.line}`)))
       .child(div().flex_1())
-      .when(!outdated && view.review.head.state === "OPEN", (el) => el.child(button(`gh-prs-review-edit-${d.id}`, "Edit", {
-        kind: "ghost", h: 22, px: 6, rounded: 5,
-        onClick: (_e, cx) => openCompose(view, draftPos(d), d, cx),
-      })))
-      .child(button(`gh-prs-review-delete-${d.id}`, "Delete", {
-        kind: "ghost", h: 22, px: 6, rounded: 5, onClick: (_e, cx) => deleteDraft(view, d.id, cx),
-      })))
+      .when(action !== null, (el) => el.child(action)))
     .child(div().text_size(12.5).line_height("19px").child(d.body));
 }
 
+// 送信済みのスレッド。高さは model.js の threadHeight と合わせる（印の行と見出しは 18、本文の行の高さ 19）
 function postedThread(th) {
   const t = theme();
   const now = Date.now();
   return v_flex().gap(8).px(12).py(8).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
-    .when(th.resolved || th.line == null, (el) => el.child(h_flex().gap(6).text_size(11.5).text_color(t.muted)
+    .when(th.resolved || th.line == null, (el) => el.child(h_flex().h(18).gap(6).items_center().text_size(11.5).text_color(t.muted)
       .when(th.line == null, (e) => e.child(div().child(threadWhere(th))))
       .when(th.line == null, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated")))
       .when(th.resolved, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi5, 0.15)).text_color(t.ansi5).child("Resolved")))))
     .children(th.comments.map((c) => v_flex().gap(2)
-      .child(h_flex().gap(4).text_size(11.5).text_color(t.muted)
+      .child(h_flex().h(18).gap(4).items_center().text_size(11.5).text_color(t.muted)
         .child(svg("mods/gh-prs/comment.svg").flex_none().size(12))
         .child(div().font_medium().text_color(t.foreground).child(c.author))
         .child(div().child(`· ${relativeTime(c.createdAt, now)}`)))
       .child(div().text_size(12.5).line_height("19px").child(c.body))));
 }
 
-function composeBox(view) {
-  const t = theme();
-  const editing = view.review.compose.id !== null;
-  return v_flex().gap(8).px(12).py(10).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
-    .child(Textarea.new(view.lineBox).w_full().px(10).py(6).rounded(8)
-      .border_1().border_color(t.input).focus((s) => s.border_color(t.accent)).text_size(12))
-    .child(h_flex().gap(8).justify_end()
-      .child(button("gh-prs-review-cancel", "Cancel", { kind: "ghost", onClick: (_e, cx) => closeCompose(view, cx) }))
-      .child(button("gh-prs-review-add", editing ? "Save" : "Add comment", {
-        kind: "primary", onClick: (_e, cx) => addComment(view, cx),
-      })));
-}
-
-// diff の行の下に出すもの: その行の書き溜めと、開いている入力欄
-function rowExtra(view, f) {
-  return (l) => {
-    const r = view.review;
-    const p = reviewPosition(l);
-    if (!p) return null;
-    const pos = { path: f.path, ...p };
-    const here = r.drafts.filter((d) => d.path === pos.path && d.line === pos.line && d.side === pos.side && !r.outdated.has(d.id));
-    const posted = r.head.threads.filter((th) => th.path === pos.path && th.line === pos.line && th.side === pos.side);
-    const c = r.compose;
-    const composing = c !== null && samePos(c, pos);
-    if (here.length === 0 && posted.length === 0 && !composing) return null;
-    return v_flex()
-      .children(posted.map(postedThread))
-      .children(here.map((d) => (composing && c.id === d.id ? composeBox(view) : draftItem(view, d, false))))
-      .when(composing && c.id === null, (el) => el.child(composeBox(view)));
-  };
-}
-
-function fileCard(view, f, i) {
+// 下部の入力欄: 選んだ行（範囲）の見出し、入力欄、ボタン。書き溜めの編集では Delete と Save。
+// outdated の書き溜めと OPEN でない PR の書き溜めは、本文を出して Delete だけにする（送信に含めないため）
+function composePanel(view) {
   const t = theme();
   const r = view.review;
-  const open = !r.collapsed.has(i);
-  const stale = r.drafts.filter((d) => d.path === f.path && r.outdated.has(d.id));
-  // GitHub 側で行がなくなったスレッド（outdated）はカードの先頭に出す
-  const lost = r.head.threads.filter((th) => th.path === f.path && th.line == null);
-  const patch = r.patches[i];
-  // 入力欄で選んでいる行の範囲（このファイルのとき）
   const c = r.compose;
-  const sel = c !== null && c.path === f.path && c.from !== null ? [Math.min(c.from, c.to), Math.max(c.from, c.to)] : null;
-  return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(fileCardHeader({
-      id: `gh-prs-review-file-${i}`, file: f, open,
-      onToggle: (cx) => {
-        if (open) r.collapsed.add(i);
-        else openReviewCard(r, i);
-        cx.notify();
-      },
-    }))
-    .when(open, (el) => el
-      .children(lost.map(postedThread))
-      .children(stale.map((d) => draftItem(view, d, true)))
-      .child(f.patch === null
-        ? div().px(12).py(8).text_size(12).text_color(t.muted).child("Can't comment on this file here.")
-        : renderPatch({
-          id: `gh-prs-review-patch-${i}`,
-          ...patch,
-          moreUrl: `${r.head.url}/files`,
-          rowExtra: rowExtra(view, f),
-          // 閉じた PR には送れないので、行のクリックでコメント欄を開かない
-          onLineClick: r.head.state === "OPEN"
-            ? (_l, li, cx, e) => clickLine(view, f, patch.lines, li, cx, e)
-            : undefined,
-          selected: (li) => sel !== null && li >= sel[0] && li <= sel[1],
-        })));
+  const draft = c.id === null ? null : r.drafts.find((d) => d.id === c.id) ?? null;
+  const outdated = draft !== null && r.outdated.has(draft.id);
+  const editable = !outdated && r.head.state === "OPEN";
+  const where = threadWhere({ path: c.path, line: c.line, startLine: c.startLine ?? null });
+  const title = outdated ? `Outdated comment on ${where}` : draft !== null ? `Edit comment on ${where}` : `Comment on ${where}`;
+  return v_flex().flex_none().px(14).py(10).gap(8).border_t_1().border_color(t.border)
+    .child(div().text_size(12).text_color(t.muted).font_family(String(settings().font_family)).truncate().child(title))
+    .child(editable
+      ? Textarea.new(view.lineBox).w_full().px(10).py(6).rounded(8)
+        .border_1().border_color(t.input).focus((s) => s.border_color(t.accent)).text_size(12)
+      : div().text_size(12.5).line_height("19px").child(draft?.body ?? ""))
+    .child(h_flex().gap(8).justify_end()
+      .child(button("gh-prs-review-cancel", "Cancel", { kind: "ghost", onClick: (_e, cx) => closeCompose(view, cx) }))
+      .when(draft !== null, (el) => el.child(button("gh-prs-review-delete", "Delete", {
+        kind: "ghost", onClick: (_e, cx) => deleteDraft(view, draft.id, cx),
+      })))
+      .when(editable, (el) => el.child(button("gh-prs-review-add", draft !== null ? "Save" : "Add comment", {
+        kind: "primary", onClick: (_e, cx) => addComment(view, cx),
+      }))));
 }
 
 // 書き溜めのうち、ファイルごと PR から消えたもの（カードがないので上にまとめる）
@@ -338,7 +323,11 @@ function orphanDrafts(view) {
   const orphans = r.drafts.filter((d) => !paths.has(d.path));
   if (orphans.length === 0) return null;
   return v_flex().flex_none().mx(14).mt(10).rounded(8).border_1().border_color(theme().border).overflow_hidden()
-    .children(orphans.map((d) => draftItem(view, d, true)));
+    .children(orphans.map((d) => draftView(d, true, {
+      action: button(`gh-prs-review-delete-${d.id}`, "Delete", {
+        kind: "ghost", h: 22, px: 6, rounded: 5, onClick: (_e, cx) => deleteDraft(view, d.id, cx),
+      }),
+    })));
 }
 
 function radio(r, event) {
@@ -433,7 +422,18 @@ function submitBar(view) {
       .child(button("gh-prs-review-submit", label, { kind: "primary", h: 32, px: 14, disabled: r.busy || !can, onClick: submit })));
 }
 
-// レビューの画面: 見出し、左にファイルのツリー、右に変更ファイルごとの diff、下に送信バー
+// 書き溜めの行が下部の欄で編集中か、diff の行が選んだ範囲に入るか
+function isEditing(r, row) {
+  return r.compose !== null && r.compose.id === row.draft.id;
+}
+
+function inSelection(r, row) {
+  const c = r.compose;
+  if (row.kind !== "line" || c === null || c.file !== row.file || c.from === null) return false;
+  return row.index >= Math.min(c.from, c.to) && row.index <= Math.max(c.from, c.to);
+}
+
+// レビューの画面: 見出し、左にファイルのツリー、右に変更ファイルの diff（仮想リスト）、下に入力欄と送信バー
 export function renderReviewTab(view, _cx) {
   const t = theme();
   const r = view.review;
@@ -452,14 +452,22 @@ export function renderReviewTab(view, _cx) {
     .child(h_flex().flex_1().min_h(0).items_start()
       .when(!r.tree.hidden, (el) => el.child(renderTree(r.tree, r.files, {
         idPrefix: "gh-prs-review",
-        onFile: (i, cx) => {
-          openReviewCard(r, i);
-          scrollToCard(r.scroll, r.files.length, i, cx);
-        },
+        onFile: (i, cx) => showFile(r, i, cx),
       })))
-      // scroll_to_item はカードの位置で数えるので、カードを直接の子にする
-      .child(v_flex().id("gh-prs-review-files").flex_1().min_w(0).h_full().track_scroll(r.scroll)
-        .overflow_y_scrollbar().p(14).gap(10)
-        .children(r.files.map((f, i) => fileCard(view, f, i)))))
+      .child(renderDiffList({
+        id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),
+        width: Math.max(diffViewWidth(r.list), r.textWidth),
+        onClick: (row, shift, cx) => clickRow(view, row, shift, cx),
+        onResize: () => {
+          r.rows = null;
+        },
+        noPatchText: (row) => (row.noPatch ? "Can't comment on this file here." : "No diff to show (binary or too large)."),
+        renderComment: (row) => (row.kind === "thread"
+          ? postedThread(row.thread)
+          : draftView(row.draft, row.outdated, { editing: isEditing(r, row) })),
+        selected: (row) => inSelection(r, row),
+        pointer: (row) => r.head.state === "OPEN" && reviewPosition(row.line) !== null,
+      })))
+    .when(r.compose !== null, (el) => el.child(composePanel(view)))
     .child(submitBar(view));
 }

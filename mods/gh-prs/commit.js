@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
-import { diffViewWidth, fileRowIndex, renderDiffList } from "./diff.js";
+import { diffViewWidth, renderDiffList, scrollToFile } from "./diff.js";
 import { renderTree, treeToggle } from "./tree.js";
 import { loadErrorView, loadingView } from "./card.js";
 import { commitArgs, contentWidth, diffRows, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
@@ -91,7 +91,7 @@ function commitRows(c) {
 function showFile(c, i, cx) {
   c.collapsed.delete(i);
   c.rows = null;
-  c.list.handle.scroll_to_item(fileRowIndex(commitRows(c), i), "top");
+  scrollToFile(c.list, commitRows(c), i);
   cx.notify();
 }
 

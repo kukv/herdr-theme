@@ -69,7 +69,6 @@ import {
   DIFF_ALPHA,
   commitTabProps,
   reviewTabProps,
-  limitPatch,
   parsePrFiles,
   reviewPosition,
   rangePosition,
@@ -87,13 +86,12 @@ import {
   nextSavedDrafts,
   newDraftId,
   dropDrafts,
-  collapsedFiles,
-  openCard,
   fileTree,
   visibleTreeRows,
   diffRows,
   estimateTextHeight,
   contentWidth,
+  scrollTargetForTop,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1067,37 +1065,6 @@ test("DIFF_ALPHA", () => assert.equal(DIFF_ALPHA, 0.35));
 test("commitTabProps: the props of the herdr tab that shows a commit", () =>
   assert.deepEqual(commitTabProps(W, "abc1234567"), { view: "commit", repo: W, sha: "abc1234567" }));
 
-test("limitPatch: keeps the first max lines and counts the rest", () => {
-  const lines = numberedPatchLines("@@ -1 +1 @@\n+1\n+2\n+3");
-  assert.deepEqual(limitPatch(lines, 2), { lines: lines.slice(0, 2), hidden: 2 });
-  assert.deepEqual(limitPatch(lines, 10), { lines, hidden: 0 });
-});
-
-test("collapsedFiles: files past the line budget start collapsed", () => {
-  const files = [
-    { patch: "@@\n+a\n+b" },          // 3 lines
-    { patch: null },                   // 0 lines, still within budget
-    { patch: "@@\n+a\n+b\n+c\n+d" },  // 5 lines -> total 8 > 6
-    { patch: "@@\n+a" },              // after budget: collapsed
-  ];
-  assert.deepEqual([...collapsedFiles(files, 6, 100)], [2, 3]);
-  assert.deepEqual([...collapsedFiles(files, 100, 100)], []);
-});
-
-test("collapsedFiles: a file counts at most maxPerFile lines", () => {
-  const files = [{ patch: "@@\n+a\n+b\n+c\n+d" }, { patch: "@@\n+a" }];
-  assert.deepEqual([...collapsedFiles(files, 4, 2)], []);
-});
-
-test("collapsedFiles: files in openPaths stay open past the budget", () => {
-  const files = [
-    { path: "a", patch: "@@\n+a\n+b\n+c" },
-    { path: "b", patch: "@@\n+a" },
-    { path: "c", patch: "@@\n+a" },
-  ];
-  assert.deepEqual([...collapsedFiles(files, 2, 100, new Set(["b"]))], [0, 2]);
-});
-
 test("excludeQualifiers", () => {
   assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
   assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");
@@ -1327,19 +1294,6 @@ test("submitReviewMutation sends startLine and startSide for ranges", () => {
   assert.match(query, /\{path:"a",line:5,side:RIGHT,body:"s"\}/);
 });
 
-// --- 開いた diff の行数を抑える ---
-test("openCard opens the card and closes the farthest open cards until the total fits", () => {
-  const sizes = [400, 400, 400, 400, 400];
-  // 0,1,2 が開いている（1200 行）。4 を開くと 1600 行になるので、4 から一番遠い 0 を閉じる
-  assert.deepEqual([...openCard(sizes, new Set([3, 4]), 4, 1500)].sort(), [0, 3]);
-  // 収まるなら何も閉じない
-  assert.deepEqual([...openCard([100, 100, 100], new Set([2]), 2, 1500)], []);
-  // 開くカードだけで予算を超えても、そのカードは開く（ほかは全部閉じる）
-  assert.deepEqual([...openCard([100, 2000, 100], new Set([1]), 1, 1500)].sort(), [0, 2]);
-  // 同じ距離なら後ろのカードを先に閉じる
-  assert.deepEqual([...openCard([800, 600, 600], new Set([1]), 1, 1500)].sort(), [2]);
-});
-
 // --- diff の仮想リスト ---
 test("estimateTextHeight: 19px per wrapped line, 7px per half-width and 13px per full-width character", () => {
   assert.equal(estimateTextHeight("abc", 700), 19);
@@ -1444,4 +1398,17 @@ test("diffRows: keys are unique", () => {
   const drafts = [{ id: "d", path: "c.js", line: 1, side: "RIGHT", body: "" }];
   const keys = rowsOf({ threads, drafts }).map((r) => r.key);
   assert.equal(new Set(keys).size, keys.length);
+});
+
+test("scrollTargetForTop: the row whose reveal puts the target row at the top", () => {
+  const heights = [40, 18, 18, 18, 18, 18, 18, 10, 40, 18, 18, 18, 18];
+  // 上にある行（または今の上端の行）へは、その行をそのまま見せる（上の端に揃う）
+  assert.equal(scrollTargetForTop(heights, 1, 100, 50), 1);
+  assert.equal(scrollTargetForTop(heights, 8, 158, 50), 8);
+  // 下にある行（8 番は上端 158）。下端が 158 + 60 = 218 以下の一番後ろの行（9 番、下端 216）を見せる
+  assert.equal(scrollTargetForTop(heights, 8, 0, 60), 9);
+  // 行が足りなければ最後の行
+  assert.equal(scrollTargetForTop(heights, 8, 0, 500), 12);
+  // 目的の行が表示の高さより高いときは、その行
+  assert.equal(scrollTargetForTop([10, 100, 10], 1, 0, 50), 1);
 });

@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { settings, theme } from "herdr";
-import { DIFF_ALPHA, tintBg } from "./model.js";
+import { DIFF_ALPHA, scrollTargetForTop, tintBg } from "./model.js";
 
 // 表示幅を測る前の最初のフレームで使う幅
 const DEFAULT_WIDTH = 800;
@@ -109,11 +109,14 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
             if (row) onClick(row, list.shift === true, cx);
           })
           .size_full())))
-    // 縦のスクロールバーは横スクロールの外に置き、横に流しても見えるようにする
-    .child(Scrollbar.vertical(listId).absolute().inset_0());
+    // 縦のスクロールバーは横スクロールの外に置き、横に流しても見えるようにする。
+    // リストの箱は中身の幅で広く、そこから表示の大きさを取ると画面の外に出るので、バーの箱から取る
+    .child(Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0());
 }
 
-// rows のうち、ファイル index の見出しの行の位置
-export function fileRowIndex(rows, index) {
-  return rows.findIndex((r) => r.key === `f:${index}`);
+// ファイル index の見出しの行が仮想リストの上端に来るまでスクロールする（rows は次のフレームで描く行）
+export function scrollToFile(list, rows, index) {
+  const h = list.handle;
+  const i = rows.findIndex((r) => r.key === `f:${index}`);
+  h.scroll_to_item(scrollTargetForTop(rows.map((r) => r.height), i, h.offset().y, h.viewport_size().height), "top");
 }

@@ -761,45 +761,6 @@ export function numberedPatchLines(patch) {
   });
 }
 
-// 大きなコミットで描画が止まらないよう、1 ファイルに出す diff の行数の上限
-export const MAX_FILE_LINES = 300;
-// 大きなコミットで描画が止まらないよう、最初から開いておく行数の合計を抑える（1 ファイルの上限は MAX_FILE_LINES）
-export const OPEN_BUDGET = 1500;
-
-// 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
-export function limitPatch(lines, max) {
-  return { lines: lines.slice(0, max), hidden: Math.max(0, lines.length - max) };
-}
-
-// 最初から閉じておくファイルの番号。上から数えた行数（1 ファイルは maxPerFile まで）が
-// budget を超えたファイルと、それより後のファイルは閉じる。大きなコミットで描画が止まらないようにするため。
-// openPaths のファイル（書き溜めがあるもの）は、閉じると書き溜めが見えないので開けておく
-export function collapsedFiles(files, budget, maxPerFile, openPaths = new Set()) {
-  const out = new Set();
-  let total = 0;
-  files.forEach((f, i) => {
-    total += Math.min(numberedPatchLines(f.patch).length, maxPerFile);
-    if (total > budget && !openPaths.has(f.path)) out.add(i);
-  });
-  return out;
-}
-
-// カード index を開いたあとの「閉じているカード」の集合。sizes は各カードの描画する行数。
-// 開いている行の合計が budget を超えるなら、index から遠いカードから閉じる（同じ距離なら後ろを先に）。
-// 描画できる行数に限りがあり、全部開くと描画が時間切れで止まるため
-export function openCard(sizes, collapsed, index, budget) {
-  const out = new Set(collapsed);
-  out.delete(index);
-  const total = () => sizes.reduce((sum, n, i) => (out.has(i) ? sum : sum + n), 0);
-  const others = sizes.map((_, i) => i).filter((i) => i !== index && !out.has(i))
-    .sort((a, b) => Math.abs(b - index) - Math.abs(a - index) || b - a);
-  for (const i of others) {
-    if (total() <= budget) break;
-    out.add(i);
-  }
-  return out;
-}
-
 // --- diff の仮想リスト ---
 // 見積もりは多めに取る（切れるより余白が出るほうがよい）。高さと幅の数は review.js / diff.js の描画と合わせる
 const TEXT_LINE = 19;
@@ -890,6 +851,23 @@ export function diffRows({ files, patches, collapsed, drafts, outdated, threads,
     });
   });
   return rows;
+}
+
+// 行 index を仮想リストの上端に揃えるために scroll_to_item に渡す行。scroll_to_item は最小の移動で見せるだけなので、
+// 下にある行は下端に揃ってしまう。そこで、上にある行はそのまま、下にある行は「下端に揃えると index が上端に来る」行
+// （下端が index の上端 + 表示の高さ以下の、一番後ろの行）を返す。heights は行の高さ、offset と viewport は今の位置と表示の高さ
+export function scrollTargetForTop(heights, index, offset, viewport) {
+  let top = 0;
+  for (let i = 0; i < index; i++) top += heights[i];
+  if (top <= offset) return index;
+  let target = index;
+  let bottom = top;
+  for (let j = index; j < heights.length; j++) {
+    bottom += heights[j];
+    if (bottom > top + viewport) break;
+    target = j;
+  }
+  return target;
 }
 
 // 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。

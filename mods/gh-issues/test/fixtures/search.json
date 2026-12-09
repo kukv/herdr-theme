@@ -1,0 +1,32 @@
+{
+  "created": {
+    "search": {
+      "issueCount": 2,
+      "pageInfo": { "hasNextPage": false, "endCursor": null },
+      "nodes": [
+        { "number": 1, "title": "Fixture issue 1", "url": "https://github.com/example-org/widgets/issues/1", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/widgets" }, "author": { "login": "octo-user" } },
+        null,
+        { "number": 2, "title": "Fixture issue 2", "url": "https://github.com/example-org/gears/issues/2", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/gears" }, "author": { "login": "octo-user" } }
+      ]
+    }
+  },
+  "assigned": {
+    "search": {
+      "issueCount": 87,
+      "pageInfo": { "hasNextPage": true, "endCursor": "CUR1" },
+      "nodes": [
+        { "number": 3, "title": "Fixture issue 3", "url": "https://github.com/example-org/gears/issues/3", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/gears" }, "author": { "login": "octo-user" } },
+        { "number": 4, "title": "Fixture issue 4", "url": "https://github.com/example-org/widgets/issues/4", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/widgets" }, "author": null }
+      ]
+    }
+  },
+  "assignedPage2": {
+    "search": {
+      "issueCount": 87,
+      "pageInfo": { "hasNextPage": false, "endCursor": null },
+      "nodes": [
+        { "number": 5, "title": "Fixture issue 5", "url": "https://github.com/example-org/gears/issues/5", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/gears" }, "author": { "login": "octo-user" } }
+      ]
+    }
+  }
+}

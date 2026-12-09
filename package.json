@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test mods/**/test/*.test.js"
+    "test": "sh scripts/check-shared.sh && node --test mods/**/test/*.test.js"
   }
 }

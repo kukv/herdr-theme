@@ -1,0 +1,207 @@
+// --- shared ---
+export function ghCandidates(home) {
+  return [
+    "/opt/homebrew/bin/gh",
+    "/usr/local/bin/gh",
+    `${home}/.local/share/mise/shims/gh`,
+    `${home}/.local/bin/gh`,
+    "/usr/bin/gh",
+  ];
+}
+
+export function classifyGhError(r) {
+  if (r.code === 0) return "ok";
+  if (/gh auth login|not logged in|authentication required/i.test(r.stderr)) return "not-logged-in";
+  return "error";
+}
+
+export function graphqlArgs(query, vars) {
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === null || v === undefined) continue;
+    args.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`);
+  }
+  return args;
+}
+
+export function parseCommand(s) {
+  if (s === "refresh") return { kind: "refresh" };
+  if (s === "back") return { kind: "back" };
+  if (s.startsWith("tab:")) {
+    const name = s.slice(4);
+    return name ? { kind: "tab", name } : null;
+  }
+  const m = /^open:([^/#\s]+\/[^/#\s]+)#(\d+)$/.exec(s);
+  if (m) {
+    const number = Number(m[2]);
+    if (number > 0) return { kind: "open", repo: m[1], number };
+  }
+  return null;
+}
+
+export function relativeTime(iso, now) {
+  const sec = Math.floor((now - Date.parse(iso)) / 1000);
+  if (sec < 60) return "now";
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
+  return `${Math.floor(sec / 86400)}d`;
+}
+
+export function findNode(tree, id) {
+  if (!tree) return null;
+  if (tree.id === id) return tree;
+  for (const c of tree.children ?? []) {
+    const n = findNode(c, id);
+    if (n) return n;
+  }
+  return null;
+}
+
+export function isPanelOpen(tree, id) {
+  const panel = findNode(tree, "panel");
+  const body = findNode(tree, "panel-body");
+  if (!panel || !body) return false;
+  return !panel.hidden && body.active === id;
+}
+
+export function togglePanelCommands(tree, id) {
+  if (!findNode(tree, "panel") || !findNode(tree, "panel-body")) return [];
+  if (isPanelOpen(tree, id)) return [["layout.hide", { id: "panel" }]];
+  return [
+    ["layout.select", { stack: "panel-body", child: id }],
+    ["layout.show", { id: "panel" }],
+  ];
+}
+
+export function registerPanel(list, id) {
+  const cur = list ?? ["files", "changes"];
+  if (cur.includes(id)) return null;
+  return [...cur, id];
+}
+
+export function mergePages(pages) {
+  const rows = pages.flatMap((p) => p.rows);
+  const count = pages.length ? pages[0].count : 0;
+  return { count, rows, truncated: rows.length < count };
+}
+
+const MAX_PAGES = 5;
+
+// 1 タブ分をページ送りで取る。最大 5 ページ
+async function fetchTab(gh, { query, toQuery, parsePage }, qualifier) {
+  const pages = [];
+  let after = null;
+  do {
+    const r = await gh.graphql(query, { q: toQuery(qualifier), after });
+    if (r.state !== "ok") return r;
+    const page = parsePage(r.data);
+    pages.push(page);
+    after = page.next;
+  } while (after !== null && pages.length < MAX_PAGES);
+  return { state: "ok", list: mergePages(pages) };
+}
+
+// tabs を順に取る。1 タブでも失敗したら、その結果をそのまま返す
+export async function fetchLists(gh, opts) {
+  const lists = {};
+  for (const tab of opts.tabs) {
+    const r = await fetchTab(gh, opts, tab.qualifier);
+    if (r.state !== "ok") return r;
+    lists[tab.key] = r.list;
+  }
+  return { state: "ok", lists };
+}
+
+export function repoOptions(lists) {
+  const set = new Set();
+  for (const l of Object.values(lists)) for (const r of l.rows) set.add(r.repo);
+  return [...set].sort();
+}
+
+export function filterByRepo(rows, repo) {
+  return repo === null ? rows : rows.filter((r) => r.repo === repo);
+}
+
+export function tabCounts(lists, repo) {
+  const out = {};
+  for (const [k, l] of Object.entries(lists)) out[k] = filterByRepo(l.rows, repo).length;
+  return out;
+}
+
+export function normalizeRepo(selected, options) {
+  return selected !== null && options.includes(selected) ? selected : null;
+}
+export function splitRepo(repo) {
+  const i = repo.indexOf("/");
+  return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
+}
+export function quote(text) {
+  return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+}
+// --- end shared ---
+
+export const ISSUE_TABS = [
+  { key: "created", label: "Created", qualifier: "author:@me" },
+  { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
+];
+
+export function searchQuery(q) {
+  return "is:issue is:open archived:false " + q;
+}
+
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on Issue{number title url updatedAt repository{nameWithOwner} author{login}}}}}`;
+
+export function parseSearchPage(data) {
+  const s = data.search;
+  const rows = s.nodes
+    .filter((n) => n)
+    .map((n) => ({
+      repo: n.repository.nameWithOwner,
+      number: n.number,
+      title: n.title,
+      url: n.url,
+      updatedAt: n.updatedAt,
+      author: n.author?.login ?? "ghost",
+    }));
+  return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
+}
+
+export const ISSUE_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){id number title url state body author{login} assignees(first:20){nodes{login}} labels(first:20){nodes{name color}} milestone{title} closedByPullRequestsReferences(first:10){nodes{number url repository{nameWithOwner}}} comments(first:100){nodes{author{login} body createdAt url}}}}}`;
+
+export function parseIssueDetail(data, repo) {
+  const i = data.repository.issue;
+  return {
+    id: i.id,
+    repo,
+    number: i.number,
+    title: i.title,
+    url: i.url,
+    state: i.state,
+    author: i.author?.login ?? "ghost",
+    body: i.body || "No description provided.",
+    assignees: (i.assignees?.nodes ?? []).map((a) => a.login),
+    labels: (i.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
+    milestone: i.milestone?.title ?? null,
+    linkedPrs: (i.closedByPullRequestsReferences?.nodes ?? []).map((p) => ({
+      repo: p.repository.nameWithOwner,
+      number: p.number,
+      url: p.url,
+    })),
+    comments: (i.comments?.nodes ?? []).map((c) => ({
+      author: c.author?.login ?? "ghost",
+      body: c.body,
+      createdAt: c.createdAt,
+      url: c.url,
+    })),
+  };
+}
+
+export function issueCloseArgs({ repo, number, comment }) {
+  const args = ["issue", "close", String(number), "-R", repo];
+  if (comment && comment.trim() !== "") args.push("--comment", comment);
+  return args;
+}
+
+export function issueCommentArgs({ repo, number, body }) {
+  return ["issue", "comment", String(number), "-R", repo, "--body", body];
+}

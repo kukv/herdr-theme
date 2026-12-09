@@ -1,0 +1,25 @@
+{
+  "repository": {
+    "issue": {
+      "id": "I_fixture1",
+      "number": 7,
+      "title": "Fixture issue 7",
+      "url": "https://github.com/example-org/widgets/issues/7",
+      "state": "OPEN",
+      "body": "Something is broken.",
+      "author": { "login": "octo-user" },
+      "assignees": { "nodes": [{ "login": "octo-user" }, { "login": "octo-two" }] },
+      "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] },
+      "milestone": { "title": "v1.0" },
+      "closedByPullRequestsReferences": {
+        "nodes": [{ "number": 9, "url": "https://github.com/example-org/gears/pull/9", "repository": { "nameWithOwner": "example-org/gears" } }]
+      },
+      "comments": {
+        "nodes": [
+          { "author": { "login": "octo-two" }, "body": "Looking into it.", "createdAt": "2026-12-02T00:00:00Z", "url": "https://github.com/example-org/widgets/issues/7#issuecomment-1" },
+          { "author": null, "body": "Thanks", "createdAt": "2026-12-03T00:00:00Z", "url": "https://github.com/example-org/widgets/issues/7#issuecomment-2" }
+        ]
+      }
+    }
+  }
+}

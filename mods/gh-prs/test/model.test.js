@@ -27,6 +27,7 @@ import {
   parsePrDetail,
   failedRunIds,
   tailLines,
+  stripAnsi,
   mergeArgs,
   closeArgs,
   commentArgs,
@@ -393,6 +394,12 @@ test("failedRunIds", () => {
   );
 });
 
+test("stripAnsi", () => {
+  assert.equal(stripAnsi("\x1b[31mFAIL\x1b[0m ok"), "FAIL ok");
+  assert.equal(stripAnsi("\x1b[1;32mpass\x1b[m\x1b[2K\x1b[?25h done"), "pass done");
+  assert.equal(stripAnsi("plain text\nline 2"), "plain text\nline 2");
+});
+
 test("tailLines", () => {
   assert.equal(tailLines("a\nb\nc\n", 2), "b\nc");
   assert.equal(tailLines("a\nb", 5), "a\nb");
@@ -449,7 +456,7 @@ test("resolveThreadMutation", () => {
 test("rerunFailedArgs / jobLogArgs", () => {
   assert.deepEqual(rerunFailedArgs({ repo: R, runId: 987 }), ["run", "rerun", "987", "--failed", "-R", R]);
   assert.deepEqual(jobLogArgs({ repo: R, jobId: 555 }), [
-    "api", "repos/example-org/widgets/actions/jobs/555/logs",
+    "api", "repos/example-org/widgets/actions/jobs/555/logs", "--allow-escape-sequences",
   ]);
 });
 

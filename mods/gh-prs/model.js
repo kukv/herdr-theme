@@ -291,6 +291,11 @@ export function failedRunIds(checks) {
   return [...new Set(ids)];
 }
 
+// ログに含まれる色などの CSI エスケープシーケンスを取り除く
+export function stripAnsi(text) {
+  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
 export function tailLines(text, n) {
   return text.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
 }
@@ -331,7 +336,7 @@ export function rerunFailedArgs({ repo, runId }) {
 }
 
 export function jobLogArgs({ repo, jobId }) {
-  return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`];
+  return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`, "--allow-escape-sequences"];
 }
 
 // --- Open in worktree (PR only) ---

@@ -1,9 +1,9 @@
 import { div, svg } from "gpui-kit";
-import { InputState, Textarea, h_flex, v_flex } from "gpui-base";
+import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import {
   PR_DETAIL_QUERY, commentArgs, failedRunIds, jobLogArgs, parsePrDetail, relativeTime,
-  rerunFailedArgs, splitRepo, tailLines,
+  rerunFailedArgs, splitRepo, stripAnsi, tailLines,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button } from "./ui.js";
@@ -16,7 +16,8 @@ const DETAIL_TABS = [
 const CONFIRM_MS = 5000;
 const LOG_TIMEOUT = 60000;
 const LOG_LINES = 200;
-const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const LOG_LINE_PX = 16;
+const LOG_MAX_PX = 320;
 
 export function openDetail(view, repo, number, cx) {
   closeDetail(view);
@@ -33,6 +34,7 @@ export function openDetail(view, repo, number, cx) {
 }
 
 export function closeDetail(view) {
+  for (const log of view.state.detail?.logs.values() ?? []) log.scroll?.release();
   view.state.detail = null;
   for (const s of view.replies.values()) s.release();
   view.replies.clear();
@@ -260,16 +262,20 @@ function toggleLog(view, cx, check) {
   cx.spawn(async (cx) => {
     let r;
     try {
-      // gh はエスケープシーケンスを含む出力を拒むので許可し、表示の前に色の指定を取り除く
-      r = await view.gh.run([...jobLogArgs({ repo: d.repo, jobId: id }), "--allow-escape-sequences"],
-        { timeout: LOG_TIMEOUT });
+      r = await view.gh.run(jobLogArgs({ repo: d.repo, jobId: id }), { timeout: LOG_TIMEOUT });
     } catch (e) {
       r = { state: "error", message: String(e?.message ?? e) };
     }
     if (view.state.detail !== d) return;
-    d.logs.set(id, r.state === "ok"
-      ? { phase: "ready", lines: tailLines(r.stdout.replace(ANSI, ""), LOG_LINES).split("\n"), message: "" }
-      : { phase: "error", lines: [], message: r.message || "Could not load the log." });
+    if (r.state === "ok") {
+      // エラーは末尾にあるので、末尾の目印（2 番目の子）が見える位置から表示する
+      const lines = tailLines(stripAnsi(r.stdout), LOG_LINES).split("\n");
+      const scroll = ScrollHandle.new();
+      scroll.scroll_to_item(1);
+      d.logs.set(id, { phase: "ready", lines, message: "", scroll });
+    } else {
+      d.logs.set(id, { phase: "error", lines: [], message: r.message || "Could not load the log." });
+    }
     cx.notify();
   });
 }
@@ -284,10 +290,16 @@ function logArea(view, check) {
       .child("Loading log…"));
   }
   if (log.phase === "error") return box.text_size(12).text_color(t.ansi1).child(log.message);
-  return box.child(h_flex().id(`gh-prs-log-${check.jobId}`).max_h(320).overflow_scrollbar()
-    .px(10).py(8).rounded(6).bg(t.surface)
-    .child(v_flex().flex_none().font_family(String(settings().font_family)).text_size(11.5)
-      .line_height("16px").children(log.lines.map((l) => div().whitespace_nowrap().child(l === "" ? " " : l)))));
+  // 両方向のスクロールを 1 つの要素にすると縦の大きさが測れないので、縦と横を分ける。
+  // max_h では縦にスクロールしないので、長いログだけ高さを決める
+  const tall = log.lines.length * LOG_LINE_PX + 16 > LOG_MAX_PX;
+  return box.child(v_flex().id(`gh-prs-log-${check.jobId}`).when(tall, (el) => el.h(LOG_MAX_PX)).overflow_y_scrollbar()
+    .track_scroll(log.scroll).px(10).py(8).rounded(6).bg(t.surface)
+    .font_family(String(settings().font_family)).text_size(11.5).line_height(`${LOG_LINE_PX}px`)
+    .child(h_flex().id(`gh-prs-log-x-${check.jobId}`).flex_none().items_start().overflow_x_scrollbar()
+      .child(v_flex().flex_none()
+        .children(log.lines.map((l) => div().whitespace_nowrap().child(l === "" ? " " : l)))))
+    .child(div().flex_none().h(0)));
 }
 
 function checkRow(view, c, i, last) {

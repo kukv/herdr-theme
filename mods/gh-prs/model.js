@@ -646,6 +646,39 @@ export function canSubmitReview({ event, body, drafts }) {
   return event === "APPROVE" || body.trim() !== "" || drafts.length > 0;
 }
 
+// shared に保存した書き溜めを読む。送信のクエリに埋めるので、形の合わないコメントは捨てる
+export function savedDrafts(saved) {
+  const headRefOid = typeof saved?.headRefOid === "string" ? saved.headRefOid : null;
+  const list = Array.isArray(saved?.comments) ? saved.comments : [];
+  const comments = list.filter((c) => c !== null && typeof c === "object"
+    && typeof c.id === "string" && typeof c.path === "string" && typeof c.body === "string"
+    && Number.isInteger(c.line) && (c.side === "LEFT" || c.side === "RIGHT"));
+  return { headRefOid, comments };
+}
+
+// 同じ id の書き溜めを置き換える。なければ末尾に足す
+export function putDraft(comments, draft) {
+  return comments.some((c) => c.id === draft.id)
+    ? comments.map((c) => (c.id === draft.id ? draft : c))
+    : [...comments, draft];
+}
+
+export function dropDraft(comments, id) {
+  return comments.filter((c) => c.id !== id);
+}
+
+// 次に shared に書く値。空なら null（キーを消す）。
+// 前の書き溜めが残っている間は保存時の headRefOid を保ち、push の知らせが消えないようにする
+export function nextSavedDrafts(stored, comments, headRefOid) {
+  if (comments.length === 0) return null;
+  const keep = stored.comments.length > 0 && stored.headRefOid !== null;
+  return { headRefOid: keep ? stored.headRefOid : headRefOid, comments };
+}
+
+export function newDraftId(now, random) {
+  return `${now.toString(36)}-${random.toString(36).slice(2)}`;
+}
+
 // threads は gh api graphql に配列のオブジェクトを変数で渡す方法が確かでないため、
 // JSON.stringify で文字列をエスケープしてクエリに埋める（side は enum なのでクォートなし）
 export function submitReviewMutation({ pullRequestId, commitOID, event, body, drafts }) {

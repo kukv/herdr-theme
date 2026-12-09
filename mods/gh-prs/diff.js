@@ -38,16 +38,23 @@ export function renderPatch({ id, lines, hidden, moreUrl, rowExtra, onLineClick 
   if (lines.length === 0) {
     return div().px(12).py(8).text_size(12).text_color(t.muted).child("No diff to show (binary or too large).");
   }
-  const rows = [];
+  // 横にスクロールする行のまとまり。rowExtra の要素はまとまりの外に置き、長い行と一緒に横へ流れないようにする
+  const scrolled = (rows, n) => h_flex().id(n === 0 ? id : `${id}-part-${n}`).items_start().overflow_x_scrollbar()
+    .bg(t.background).font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
+    .child(v_flex().flex_none().min_w_full().children(rows));
+  const parts = [];
+  let rows = [];
   lines.forEach((l, i) => {
     rows.push(lineRow(id, l, i, onLineClick));
     const extra = rowExtra?.(l, i) ?? null;
-    if (extra !== null) rows.push(extra);
+    if (extra !== null) {
+      parts.push(scrolled(rows, parts.length), extra);
+      rows = [];
+    }
   });
+  if (rows.length > 0) parts.push(scrolled(rows, parts.length));
   return v_flex()
-    .child(h_flex().id(id).items_start().overflow_x_scrollbar().bg(t.background)
-      .font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
-      .child(v_flex().flex_none().min_w_full().children(rows)))
+    .children(parts)
     .when(hidden > 0, (el) => el.child(div().px(12).py(8).text_size(12)
       .child(div().id(`${id}-more`).text_color(t.accent).cursor_pointer()
         .on_click(() => exec("open", [moreUrl]).catch(() => {}))

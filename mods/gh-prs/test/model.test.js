@@ -78,6 +78,11 @@ import {
   draftKey,
   parseReviewHead,
   REVIEW_HEAD_QUERY,
+  savedDrafts,
+  putDraft,
+  dropDraft,
+  nextSavedDrafts,
+  newDraftId,
   collapsedFiles,
   fileTree,
   visibleTreeRows,
@@ -1166,4 +1171,46 @@ test("parseReviewHead", () => {
   const pullRequest = { id: "PR_1", number: 3, title: "t", url: "u", state: "OPEN", headRefOid: "abc", viewerDidAuthor: false, additions: 4, deletions: 5 };
   assert.deepEqual(parseReviewHead({ repository: { pullRequest } }), pullRequest);
   assert.match(REVIEW_HEAD_QUERY, /headRefOid viewerDidAuthor/);
+});
+
+test("savedDrafts keeps only well-formed comments", () => {
+  assert.deepEqual(savedDrafts(null), { headRefOid: null, comments: [] });
+  assert.deepEqual(savedDrafts("x"), { headRefOid: null, comments: [] });
+  assert.deepEqual(savedDrafts({ headRefOid: "abc", comments: "x" }), { headRefOid: "abc", comments: [] });
+  const ok = { id: "1", path: "a.js", line: 3, side: "RIGHT", body: "b" };
+  const saved = {
+    headRefOid: "abc",
+    comments: [
+      ok,
+      { ...ok, id: "2", line: 1.5 },
+      { ...ok, id: "3", line: "3" },
+      { ...ok, id: "4", side: "right" },
+      { ...ok, id: "5", path: undefined },
+      { ...ok, id: "6", body: 1 },
+      { ...ok, id: 7 },
+      null,
+      { ...ok, id: "8", side: "LEFT" },
+    ],
+  };
+  assert.deepEqual(savedDrafts(saved), { headRefOid: "abc", comments: [ok, { ...ok, id: "8", side: "LEFT" }] });
+  assert.equal(savedDrafts({ comments: [] }).headRefOid, null);
+});
+test("putDraft replaces the same id or appends", () => {
+  const a = { id: "a", body: "1" };
+  const b = { id: "b", body: "2" };
+  assert.deepEqual(putDraft([a, b], { id: "a", body: "x" }), [{ id: "a", body: "x" }, b]);
+  assert.deepEqual(putDraft([a], b), [a, b]);
+  assert.deepEqual(dropDraft([a, b], "a"), [b]);
+  assert.deepEqual(dropDraft([a], "z"), [a]);
+});
+test("nextSavedDrafts keeps the saved head while older comments remain", () => {
+  const c = [{ id: "a" }];
+  assert.equal(nextSavedDrafts({ headRefOid: "old", comments: [] }, [], "new"), null);
+  assert.deepEqual(nextSavedDrafts({ headRefOid: null, comments: [] }, c, "new"), { headRefOid: "new", comments: c });
+  assert.deepEqual(nextSavedDrafts({ headRefOid: "old", comments: [{ id: "z" }] }, c, "new"), { headRefOid: "old", comments: c });
+  assert.deepEqual(nextSavedDrafts({ headRefOid: "old", comments: [] }, c, "new"), { headRefOid: "new", comments: c });
+});
+test("newDraftId uses the time and a random part", () => {
+  assert.equal(newDraftId(1000, 0.5), "rs-i");
+  assert.notEqual(newDraftId(1000, 0.25), newDraftId(1000, 0.5));
 });

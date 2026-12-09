@@ -5,6 +5,8 @@ import { fileTree, visibleTreeRows } from "./model.js";
 
 const TREE_WIDTH = 260;
 const INDENT = 14;
+// 1 フレームの長さ。カードへ飛ぶとき、2 回目のスクロールを次のフレームまで待つ
+const FRAME_MS = 16;
 
 function treeRow(state, { node, depth }, { idPrefix, onFile }) {
   const t = theme();
@@ -50,4 +52,28 @@ export function treeToggle(state, idPrefix) {
       cx.notify();
     })
     .child(svg("mods/gh-prs/sidebar.svg").size(14));
+}
+
+// スクロールが終端に着いているか
+function atEnd(handle) {
+  return handle.offset().y + handle.viewport_size().height >= handle.content_size().height - 1;
+}
+
+// handle の付いた領域で、index のカードの見出しが上に来るまでスクロールする（count はカードの数）。
+// ScrollHandle.scroll_to_item は最小の移動で見せるだけなので、下にあるカードは下端に揃ってしまう。
+// いったん最後のカードまで送り、それが効いてから戻すと、上から近づくので見出しが上に揃う。
+// 1 フレームで効いていなければ（位置が変わらず終端でもない）、もう 1 フレームだけ待つ
+export function scrollToCard(handle, count, index, cx) {
+  const before = handle.offset().y;
+  handle.scroll_to_item(count - 1);
+  cx.notify();
+  const second = (cx, retried) => {
+    if (!retried && handle.offset().y === before && !atEnd(handle)) {
+      cx.timer.after(FRAME_MS, (cx) => second(cx, true));
+      return;
+    }
+    handle.scroll_to_item(index);
+    cx.notify();
+  };
+  cx.timer.after(FRAME_MS, (cx) => second(cx, false));
 }

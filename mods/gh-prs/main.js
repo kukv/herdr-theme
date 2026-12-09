@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View } from "gpui-kit";
 import { InputState, TextareaState } from "gpui-base";
 import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
@@ -11,6 +11,7 @@ import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
 import { DETAIL_TABS, closeDetail, openDetail, renderDetail } from "./detail.js";
 import { initCommitTab, renderCommitTab } from "./commit.js";
+import { initReviewTab, renderReviewTab } from "./review.js";
 
 const COUNT_INTERVAL = 300000;
 const RETRY_DELAY = 30000;
@@ -32,7 +33,11 @@ export default class GhPrs extends View {
       initCommitTab(this, props(), cx);
       return;
     }
-    if (props()?.view === "review") return;
+    if (props()?.view === "review") {
+      this.gh = makeGh({ exec, home: home() });
+      initReviewTab(this, props(), cx);
+      return;
+    }
     const panels = registerPanel(shared("workspace.panels"), "gh-prs");
     if (panels) setShared("workspace.panels", panels);
     this.gh = makeGh({ exec, home: home() });
@@ -144,7 +149,7 @@ export default class GhPrs extends View {
   render(cx) {
     if (props()?.view === "button") return renderButton(this, cx);
     if (props()?.view === "commit") return renderCommitTab(this, cx);
-    if (props()?.view === "review") return div().size_full();
+    if (props()?.view === "review") return renderReviewTab(this, cx);
     if (this.state.detail !== null) return renderDetail(this, cx);
     return renderList(this, cx);
   }

@@ -2,14 +2,12 @@ import { div, svg } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
-import { renderTree, treeToggle } from "./tree.js";
+import { renderTree, scrollToCard, treeToggle } from "./tree.js";
 import { MAX_FILE_LINES, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
 // 大きなコミットで描画が止まらないよう、最初から開いておく行数の合計を抑える（1 ファイルの上限は MAX_FILE_LINES）
-const OPEN_BUDGET = 1500;
-// 1 フレームの長さ。ファイルへ飛ぶとき、2 回目のスクロールを次のフレームまで待つ
-const FRAME_MS = 16;
+export const OPEN_BUDGET = 1500;
 
 // herdr のメインのタブに開くコミットの画面。props は commitTabProps(repo, sha)
 export function initCommitTab(view, p, cx) {
@@ -99,17 +97,10 @@ function fileCard(view, f, i) {
     })));
 }
 
-// ツリーで選んだファイルのカードを開き、その見出しが上に来るまでスクロールする。
-// ScrollHandle.scroll_to_item は最小の移動で見せるだけなので、下にあるカードは下端に揃ってしまう。
-// いったん最後のカードまで送り、次のフレームで戻すと、上から近づくので見出しが上に揃う
+// ツリーで選んだファイルのカードを開き、その見出しが上に来るまでスクロールする
 function showFile(c, i, cx) {
   c.collapsed.delete(i);
-  c.scroll.scroll_to_item(c.data.files.length - 1);
-  cx.notify();
-  cx.timer.after(FRAME_MS, (cx) => {
-    c.scroll.scroll_to_item(i);
-    cx.notify();
-  });
+  scrollToCard(c.scroll, c.data.files.length, i, cx);
 }
 
 // コミットの画面: 見出しと、左にファイルのツリー、右に変更ファイルごとの diff

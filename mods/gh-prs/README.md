@@ -16,10 +16,22 @@ GitHub の Pull Request を、herdr のタブバーのボタンと右パネル�
   - ブラウザで開く。
   - Open in worktree: PR のブランチを worktree で開きます。fork の PR は `pr-<N>` として fetch します。
   - Checks: 失敗したジョブのログを末尾から表示し、失敗したジョブだけ再実行できます。
+- レビュー: OPEN の PR の詳細で Review を押すと、herdr のメインのタブにレビューの画面を開きます。
+  - 左に変更ファイルのツリー、右に行番号付きの diff。行をクリックするとその下に入力欄が開き、Add comment で書き溜めます。書き溜めは行の下に出て、Edit / Delete できます。
+  - 下部の送信バーで、判定（Comment / Approve / Request changes）と本文を付けて Submit review で送ります。自分の PR では Comment だけです（GitHub が自分の PR の Approve / Request changes を受け付けないため）。
+  - 書き溜めは shared の `gh-prs.review.<owner>/<repo>#<N>` に `{ headRefOid, comments }` で保存し、タブを閉じても herdr を再起動しても残ります。送信が成功すると消えます。最後の 1 件を Delete したときもキーを null にします。
+  - 書き溜めたあとに push されると「New commits were pushed. …」を出します。今の diff に行が見つからない書き溜めは `outdated` の印を付けてカードの先頭に出し、送信には含めません（Delete だけできます）。ファイルごと PR から消えた書き溜めは画面の上部にまとめて出します。
 
 ## 注意
 
-merge、close、コメント、返信、resolve、再実行は、実際の GitHub のデータに書き込みます。Merge と Close は、2 回目のクリックで確定します。
+merge、close、コメント、返信、resolve、再実行、レビューの送信は、実際の GitHub のデータに書き込みます。Merge、Close、Submit review は、2 回目のクリックで確定します。
+
+## こちらで決めたこと（レビュー）
+
+- 書き溜めの編集では、入力欄のボタンを Add comment ではなく Save にする。
+- 保存時の `headRefOid` は、前の書き溜めが残っている間は保ったままにする（新しいコメントを足しても push の知らせを消さないため）。
+- 行の下の入力欄と書き溜めは、diff の横スクロールの外に置く（長い行と一緒に横へ流れないよう、diff をそこで区切る）。
+- OPEN でない PR の送信バーの文言は状態を小文字にする（例: This pull request is merged.）。
 
 ## 必要なもの
 

@@ -141,7 +141,7 @@ gh-prs だけのもの：
 - `closeArgs({repo, number, comment})`、`commentArgs({repo, number, body})`
 - `replyThreadMutation(threadId, body)`、`resolveThreadMutation(threadId)`：GraphQL の mutation と変数
 - `rerunFailedArgs({repo, runId})` → `["run","rerun",runId,"--failed","-R",repo]`
-- `jobLogArgs({repo, jobId})` → `["api","repos/<repo>/actions/jobs/<id>/logs"]`
+- `jobLogArgs({repo, jobId})` → `["api","repos/<repo>/actions/jobs/<id>/logs","--allow-escape-sequences"]`（ログに含まれる制御文字のため。表示前に `stripAnsi` で除去する）
 - `worktreePlan({prRepo, number, branch, remotes, worktrees})`：既存の worktree があればそこへ移動、clone が見つかれば fetch してダイアログを開く、見つからなければメッセージを出す、のどれにするかを決める
 - `fetchArgs(remote, number, branch)` → `["fetch", remote, "pull/N/head:<branch>"]`（強制はしない）
 

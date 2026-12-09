@@ -12,7 +12,7 @@ function tabBar(view) {
     ISSUE_TABS.map((pt) => {
       const active = pt.key === tab;
       const count = lists ? String(counts[pt.key]) + (lists[pt.key].truncated ? "+" : "") : null;
-      return h_flex().id(`gh-issues-tab-${pt.key}`).h(38).gap(6).items_center().cursor_pointer()
+      return h_flex().id(`gh-issues-tab-${pt.key}`).h(38).px(1).gap(6).items_center().cursor_pointer()
         .text_size(12.5).border_b(2).border_color(active ? t.foreground : t.surface)
         .text_color(active ? t.foreground : t.muted)
         .on_click((_e, cx) => { view.state.tab = pt.key; closeRepoMenu(view); cx.notify(); })

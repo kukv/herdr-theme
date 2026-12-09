@@ -24,6 +24,8 @@ import {
   filterByRepo,
   tabCounts,
   repoCounts,
+  checkBadge,
+  rowBadge,
   matchRepos,
   updatedLabel,
   normalizeRepo,
@@ -280,6 +282,15 @@ test("tabCounts", () => {
 
 test("repoCounts: rows of every tab, per repo", () =>
   assert.deepEqual(repoCounts(listsOf()), { [W]: 3, [G]: 3 }));
+
+test("repoCounts: a PR or issue in two tabs counts once", () => {
+  const row = (repo, number) => ({ repo, number });
+  const lists = {
+    a: { rows: [row(W, 1), row(W, 2)] },
+    b: { rows: [row(W, 1), row(G, 1)] },
+  };
+  assert.deepEqual(repoCounts(lists), { [W]: 2, [G]: 1 });
+});
 
 test("matchRepos: case-insensitive substring, blank keeps all", () => {
   assert.deepEqual(matchRepos([G, W], ""), [G, W]);
@@ -810,4 +821,36 @@ test("fetchLists: a failing tab is returned as-is and stops", async () => {
   const r = await fetchLists(gh, fakeOpts(tabs));
   assert.equal(r, fail);
   assert.equal(gh.calls.length, 2);
+});
+
+test("checkBadge: none without checks", () => {
+  assert.equal(checkBadge(null), null);
+  assert.equal(checkBadge({ passed: 0, failed: 0, pending: 0, total: 0 }), null);
+});
+
+test("checkBadge: failure wins, then pending, else success", () => {
+  assert.deepEqual(checkBadge({ passed: 4, failed: 1, pending: 0, total: 5 }),
+    { glyph: "✕", text: "✕ 4/5", tone: "failure" });
+  assert.deepEqual(checkBadge({ passed: 1, failed: 1, pending: 1, total: 3 }),
+    { glyph: "✕", text: "✕ 1/3", tone: "failure" });
+  assert.deepEqual(checkBadge({ passed: 1, failed: 0, pending: 2, total: 3 }),
+    { glyph: "●", text: "● 1/3", tone: "pending" });
+  assert.deepEqual(checkBadge({ passed: 6, failed: 0, pending: 0, total: 6 }),
+    { glyph: "✓", text: "✓ 6/6", tone: "success" });
+});
+
+test("rowBadge: Mine shows Draft first, then the review decision", () => {
+  const r = (isDraft, reviewDecision) => ({ isDraft, reviewDecision, author: "octo-user" });
+  assert.deepEqual(rowBadge(r(true, "APPROVED"), "mine"), { text: "Draft", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "mine"), { text: "Review required", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "mine"), { text: "Changes requested", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "APPROVED"), "mine"), { text: "Approved", tone: "ok" });
+  assert.equal(rowBadge(r(false, null), "mine"), null);
+});
+
+test("rowBadge: other tabs show Draft first, then the author", () => {
+  const r = (isDraft) => ({ isDraft, reviewDecision: "APPROVED", author: "octo-user" });
+  assert.deepEqual(rowBadge(r(false), "assigned"), { text: "by octo-user", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false), "review"), { text: "by octo-user", tone: "mute" });
+  assert.deepEqual(rowBadge(r(true), "review"), { text: "Draft", tone: "mute" });
 });

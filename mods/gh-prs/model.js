@@ -154,10 +154,16 @@ export function splitRepo(repo) {
 export function quote(text) {
   return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
 }
-// フィルターの候補ごとの件数。全タブの行をまとめて数える
+// フィルターの候補ごとの件数。全タブの行をまとめ、複数のタブにある同じ番号は 1 件と数える
 export function repoCounts(lists) {
+  const seen = new Set();
   const out = {};
-  for (const l of Object.values(lists)) for (const r of l.rows) out[r.repo] = (out[r.repo] ?? 0) + 1;
+  for (const l of Object.values(lists)) for (const r of l.rows) {
+    const key = `${r.repo}#${r.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out[r.repo] = (out[r.repo] ?? 0) + 1;
+  }
   return out;
 }
 
@@ -183,6 +189,27 @@ export const PR_TABS = [
 
 export function searchQuery(qualifier) {
   return "is:pr is:open archived:false " + qualifier;
+}
+
+// 一覧の右の列に出すチェックの数値。失敗があれば ✕、保留があれば ●、ほかは ✓
+export function checkBadge(summary) {
+  if (!summary || summary.total === 0) return null;
+  const [glyph, tone] = summary.failed > 0 ? ["✕", "failure"]
+    : summary.pending > 0 ? ["●", "pending"] : ["✓", "success"];
+  return { glyph, text: `${glyph} ${summary.passed}/${summary.total}`, tone };
+}
+
+const DECISION_BADGES = {
+  REVIEW_REQUIRED: { text: "Review required", tone: "warn" },
+  CHANGES_REQUESTED: { text: "Changes requested", tone: "warn" },
+  APPROVED: { text: "Approved", tone: "ok" },
+};
+
+// 一覧の 2 行目のバッジ。Draft が先。Mine ではレビューの状態、ほかのタブでは作成者
+export function rowBadge(row, tab) {
+  if (row.isDraft) return { text: "Draft", tone: "mute" };
+  if (tab !== "mine") return { text: `by ${row.author}`, tone: "mute" };
+  return DECISION_BADGES[row.reviewDecision] ?? null;
 }
 
 export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}`;

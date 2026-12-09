@@ -1,8 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
-import { PR_TABS, filterByRepo, relativeTime, tabCounts } from "./model.js";
-import { closeRepoMenu, countTag, filterRow, panelHeader, pill, repoPopover } from "./ui.js";
+import { PR_TABS, checkBadge, filterByRepo, relativeTime, rowBadge, tabCounts, tintBg } from "./model.js";
+import { closeRepoMenu, countTag, filterRow, panelHeader, repoPopover } from "./ui.js";
 
 function tabBar(view) {
   const t = theme();
@@ -12,7 +12,7 @@ function tabBar(view) {
     PR_TABS.map((pt) => {
       const active = pt.key === tab;
       const count = lists ? String(counts[pt.key]) + (lists[pt.key].truncated ? "+" : "") : null;
-      return h_flex().id(`gh-prs-tab-${pt.key}`).h(38).gap(6).items_center().cursor_pointer()
+      return h_flex().id(`gh-prs-tab-${pt.key}`).h(38).px(1).gap(6).items_center().cursor_pointer()
         .text_size(12.5).border_b(2).border_color(active ? t.foreground : t.surface)
         .text_color(active ? t.foreground : t.muted)
         .on_click((_e, cx) => { view.state.tab = pt.key; closeRepoMenu(view); cx.notify(); })
@@ -21,28 +21,39 @@ function tabBar(view) {
     }));
 }
 
-function checkDot(checks) {
+// 2 行目のバッジ (角丸 4、色を薄めた bg)
+function badge(b) {
   const t = theme();
-  const color = { success: t.ansi2, failure: t.ansi1, pending: t.ansi3 }[checks];
-  return div().flex_none().size(7).rounded_full().bg(color);
+  const [fg, bg] = {
+    ok: [t.ansi2, tintBg(t.ansi2, 0.12)],
+    warn: [t.ansi3, tintBg(t.ansi3, 0.12)],
+    mute: [t.muted, t.raised],
+  }[b.tone];
+  return div().flex_none().ml(2).px(6).rounded(4).text_size(11).line_height("16px")
+    .bg(bg).text_color(fg).child(b.text);
 }
 
-function row(view, r, now) {
+function row(view, r, tab, now) {
   const t = theme();
+  const b = rowBadge(r, tab);
+  const chk = checkBadge(r.checkSummary);
   return h_flex().id(`gh-prs-row-${r.repo}#${r.number}`).flex_none().w_full().gap(10).items_start()
     .px(14).py(11).border_b_1().border_color(t.border)
     .cursor_pointer().hover((s) => s.bg(t.hover))
     .on_click((_e, cx) => view.openDetail(r.repo, r.number, cx))
-    .child(svg("mods/gh-prs/pr.svg").flex_none().size(16).text_color(r.isDraft ? t.dim : t.ansi2))
+    .child(div().flex_none().pt(1)
+      .child(svg("mods/gh-prs/pr.svg").size(16).text_color(r.isDraft ? t.muted : t.ansi2)))
     .child(v_flex().flex_1().min_w(0).gap(5)
-      .child(h_flex().gap(6).items_center().min_w(0)
-        .when(r.isDraft, (el) => el.child(pill("Draft", t.raised, t.muted)))
-        .child(div().flex_1().min_w(0).truncate().child(r.title)))
-      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
-        .child(div().truncate().child(`${r.repo}#${r.number}`))
+      .child(div().min_w(0).text_size(13).line_height("18.2px").truncate().child(r.title))
+      .child(h_flex().min_w(0).overflow_hidden().gap(6).items_center().text_size(11.5).text_color(t.muted)
+        .child(div().flex_none().child(`#${r.number}`))
         .child(div().flex_none().child("·"))
-        .child(div().flex_none().child(relativeTime(r.updatedAt, now)))
-        .when(r.checks !== null, (el) => el.child(checkDot(r.checks)))));
+        .child(div().min_w(0).truncate().child(r.repo))
+        .when(b !== null, (el) => el.child(badge(b)))))
+    .child(v_flex().flex_none().items_end().gap(5).text_size(11.5)
+      .when(chk !== null, (el) => el.child(div().text_color(
+        { failure: t.ansi1, pending: t.ansi3, success: t.ansi2 }[chk?.tone]).child(chk?.text)))
+      .child(div().text_color(t.muted).child(relativeTime(r.updatedAt, now))));
 }
 
 function message(lines) {
@@ -88,7 +99,7 @@ function body(view) {
   if (rows.length === 0) return message([div().child("No pull requests match these filters.")]);
   const now = Date.now();
   return v_flex().id("gh-prs-rows").flex_1().min_h(0).overflow_y_scrollbar()
-    .children(rows.map((r) => row(view, r, now)));
+    .children(rows.map((r) => row(view, r, s.tab, now)));
 }
 
 // パネル: ヘッダ、タブ、フィルターの行、一覧。フィルターを開いているときは一覧の上にポップオーバーを重ねる

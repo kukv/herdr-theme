@@ -154,10 +154,16 @@ export function splitRepo(repo) {
 export function quote(text) {
   return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
 }
-// フィルターの候補ごとの件数。全タブの行をまとめて数える
+// フィルターの候補ごとの件数。全タブの行をまとめ、複数のタブにある同じ番号は 1 件と数える
 export function repoCounts(lists) {
+  const seen = new Set();
   const out = {};
-  for (const l of Object.values(lists)) for (const r of l.rows) out[r.repo] = (out[r.repo] ?? 0) + 1;
+  for (const l of Object.values(lists)) for (const r of l.rows) {
+    const key = `${r.repo}#${r.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out[r.repo] = (out[r.repo] ?? 0) + 1;
+  }
   return out;
 }
 

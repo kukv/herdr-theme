@@ -235,6 +235,15 @@ test("tabCounts", () => {
 test("repoCounts: rows of every tab, per repo", () =>
   assert.deepEqual(repoCounts(listsOf()), { [W]: 2, [G]: 3 }));
 
+test("repoCounts: a PR or issue in two tabs counts once", () => {
+  const row = (repo, number) => ({ repo, number });
+  const lists = {
+    a: { rows: [row(W, 1), row(W, 2)] },
+    b: { rows: [row(W, 1), row(G, 1)] },
+  };
+  assert.deepEqual(repoCounts(lists), { [W]: 2, [G]: 1 });
+});
+
 test("matchRepos: case-insensitive substring, blank keeps all", () => {
   assert.deepEqual(matchRepos([G, W], ""), [G, W]);
   assert.deepEqual(matchRepos([G, W], "  "), [G, W]);

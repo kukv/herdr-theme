@@ -48,7 +48,7 @@ import {
   resolveThreadMutation,
   rerunFailedArgs,
   jobLogArgs,
-  quote,
+  mentionReply,
   parseRemote,
   parseRemotes,
   parseWorktreeList,
@@ -56,6 +56,15 @@ import {
   forkBranchName,
   worktreePlan,
   fetchErrorLine,
+  prTimeline,
+  autoExpandJobs,
+  logErrorMessage,
+  commitArgs,
+  parseCommitFiles,
+  patchLines,
+  commitTabProps,
+  limitPatch,
+  collapsedFiles,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -228,7 +237,9 @@ test("parseSearchPage: rows, count, next", () => {
     reviewDecision: "APPROVED",
     checks: "success",
     checkSummary: { passed: 6, failed: 0, pending: 0, total: 6 },
+    commentCount: 3,
   });
+  assert.equal(a.rows[1].commentCount, 0);
   assert.equal(a.rows[1].checks, "failure");
   assert.equal(a.rows[1].isDraft, true);
   const b = parseSearchPage(fx.assigned);
@@ -662,9 +673,14 @@ test("rerunFailedArgs / jobLogArgs", () => {
   ]);
 });
 
-test("quote", () => {
-  assert.equal(quote("a\nb"), "> a\n> b\n\n");
-  assert.equal(quote("a\n"), "> a\n\n");
+test("mentionReply: an empty box gets @login and a space", () => {
+  assert.equal(mentionReply("", "octo"), "@octo ");
+  assert.equal(mentionReply("  \n", "octo"), "@octo ");
+});
+
+test("mentionReply: existing text keeps it and appends the mention", () => {
+  assert.equal(mentionReply("thanks", "octo"), "thanks @octo ");
+  assert.equal(mentionReply("thanks \n", "octo"), "thanks @octo ");
 });
 
 test("parseRemote", () => {
@@ -889,4 +905,131 @@ test("rowBadge: other tabs show Draft first, then the author", () => {
   assert.deepEqual(rowBadge(r(false), "assigned"), { text: "by octo-user", tone: "mute" });
   assert.deepEqual(rowBadge(r(false), "review"), { text: "by octo-user", tone: "mute" });
   assert.deepEqual(rowBadge(r(true), "review"), { text: "Draft", tone: "mute" });
+});
+
+test("LIST_QUERY asks for the comment count", () => {
+  assert.ok(LIST_QUERY.includes("totalCommentsCount"));
+});
+
+test("prTimeline: threads and comments in one list, oldest first", () => {
+  const pr = {
+    comments: [
+      { author: "a", body: "c1", createdAt: "2026-12-01T03:00:00Z" },
+      { author: "b", body: "c2", createdAt: "2026-12-01T01:00:00Z" },
+    ],
+    threads: [
+      { id: "T1", resolved: false, comments: [{ author: "c", body: "t1", createdAt: "2026-12-01T02:00:00Z" }] },
+      { id: "T2", resolved: true, comments: [{ author: "d", body: "t2", createdAt: "2026-12-01T04:00:00Z" }] },
+    ],
+  };
+  assert.deepEqual(prTimeline(pr).map((x) => [x.type, x.type === "thread" ? x.item.id : x.item.body, x.index]), [
+    ["comment", "c2", 1],
+    ["thread", "T1", 0],
+    ["comment", "c1", 0],
+    ["thread", "T2", 1],
+  ]);
+});
+
+test("prTimeline: a thread without comments goes last; empty pr gives []", () => {
+  const pr = {
+    comments: [{ author: "a", body: "c", createdAt: "2026-12-01T00:00:00Z" }],
+    threads: [{ id: "T", resolved: false, comments: [] }],
+  };
+  assert.deepEqual(prTimeline(pr).map((x) => x.type), ["comment", "thread"]);
+  assert.deepEqual(prTimeline({ comments: [], threads: [] }), []);
+});
+
+test("autoExpandJobs: failed Actions jobs with a job and run id", () => {
+  const checks = [
+    { kind: "run", state: "failure", jobId: 1, runId: 10 },
+    { kind: "run", state: "success", jobId: 2, runId: 10 },
+    { kind: "run", state: "failure", jobId: null, runId: 10 },
+    { kind: "status", state: "failure", jobId: null, runId: null },
+    { kind: "run", state: "failure", jobId: 3, runId: 11 },
+  ];
+  assert.deepEqual(autoExpandJobs(checks), [1, 3]);
+  assert.deepEqual(autoExpandJobs([]), []);
+});
+
+test("logErrorMessage: HTTP 410 means GitHub removed the log", () => {
+  assert.equal(logErrorMessage("gh: Server Error (HTTP 410)"), "This log is no longer available on GitHub.");
+  assert.equal(logErrorMessage("gh: Not Found (HTTP 404)"), "gh: Not Found (HTTP 404)");
+  assert.equal(logErrorMessage(""), "Could not load the log.");
+});
+
+test("commitArgs", () =>
+  assert.deepEqual(commitArgs({ repo: W, sha: "abc123" }), ["api", `repos/${W}/commits/abc123`]));
+
+test("parseCommitFiles: files with status, counts and patch", () => {
+  const json = JSON.stringify({
+    sha: "abc1234567",
+    html_url: `https://github.com/${W}/commit/abc1234567`,
+    commit: { message: "Fix it\n\nbody", author: { name: "Octo", date: "2026-12-01T00:00:00Z" } },
+    author: { login: "octo-user" },
+    stats: { additions: 3, deletions: 1 },
+    files: [
+      { filename: "a.js", status: "modified", additions: 2, deletions: 1, patch: "@@ -1 +1,2 @@\n-x\n+y\n+z" },
+      { filename: "img.png", status: "added", additions: 0, deletions: 0 },
+      { filename: "new.js", previous_filename: "old.js", status: "renamed", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+q" },
+    ],
+  });
+  assert.deepEqual(parseCommitFiles(json), {
+    sha: "abc1234567",
+    short: "abc1234",
+    url: `https://github.com/${W}/commit/abc1234567`,
+    headline: "Fix it",
+    author: "octo-user",
+    date: "2026-12-01T00:00:00Z",
+    additions: 3,
+    deletions: 1,
+    files: [
+      { path: "a.js", previous: null, status: "modified", additions: 2, deletions: 1, patch: "@@ -1 +1,2 @@\n-x\n+y\n+z" },
+      { path: "img.png", previous: null, status: "added", additions: 0, deletions: 0, patch: null },
+      { path: "new.js", previous: "old.js", status: "renamed", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+q" },
+    ],
+  });
+});
+
+test("parseCommitFiles: author falls back to the git name", () => {
+  const json = JSON.stringify({ sha: "abc1234567", html_url: "u", commit: { message: "m", author: { name: "Git Name", date: "d" } }, author: null, files: [] });
+  const c = parseCommitFiles(json);
+  assert.equal(c.author, "Git Name");
+  assert.equal(c.additions, 0);
+  assert.deepEqual(c.files, []);
+});
+
+test("patchLines: kinds for hunk, added, removed and context lines", () => {
+  assert.deepEqual(patchLines("@@ -1,2 +1,2 @@ fn\n a\n-b\n+c\n\\ No newline at end of file"), [
+    { kind: "hunk", text: "@@ -1,2 +1,2 @@ fn" },
+    { kind: "context", text: " a" },
+    { kind: "del", text: "-b" },
+    { kind: "add", text: "+c" },
+    { kind: "context", text: "\\ No newline at end of file" },
+  ]);
+  assert.deepEqual(patchLines(null), []);
+});
+
+test("commitTabProps: the props of the herdr tab that shows a commit", () =>
+  assert.deepEqual(commitTabProps(W, "abc1234567"), { view: "commit", repo: W, sha: "abc1234567" }));
+
+test("limitPatch: keeps the first max lines and counts the rest", () => {
+  const lines = patchLines("@@ a\n+1\n+2\n+3");
+  assert.deepEqual(limitPatch(lines, 2), { lines: lines.slice(0, 2), hidden: 2 });
+  assert.deepEqual(limitPatch(lines, 10), { lines, hidden: 0 });
+});
+
+test("collapsedFiles: files past the line budget start collapsed", () => {
+  const files = [
+    { patch: "@@\n+a\n+b" },          // 3 lines
+    { patch: null },                   // 0 lines, still within budget
+    { patch: "@@\n+a\n+b\n+c\n+d" },  // 5 lines -> total 8 > 6
+    { patch: "@@\n+a" },              // after budget: collapsed
+  ];
+  assert.deepEqual([...collapsedFiles(files, 6, 100)], [2, 3]);
+  assert.deepEqual([...collapsedFiles(files, 100, 100)], []);
+});
+
+test("collapsedFiles: a file counts at most maxPerFile lines", () => {
+  const files = [{ patch: "@@\n+a\n+b\n+c\n+d" }, { patch: "@@\n+a" }];
+  assert.deepEqual([...collapsedFiles(files, 4, 2)], []);
 });

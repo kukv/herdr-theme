@@ -51,8 +51,11 @@ function row(view, r, tab, now) {
         .child(div().min_w(0).truncate().child(r.repo))
         .when(b !== null, (el) => el.child(badge(b)))))
     .child(v_flex().flex_none().items_end().gap(5).text_size(11.5)
-      .when(chk !== null, (el) => el.child(div().text_color(
-        { failure: t.ansi1, pending: t.ansi3, success: t.ansi2 }[chk?.tone]).child(chk?.text)))
+      .child(h_flex().gap(8).items_center()
+        .child(h_flex().gap(4).items_center().text_color(t.muted)
+          .child(svg("mods/gh-prs/comment.svg").size(12)).child(String(r.commentCount)))
+        .when(chk !== null, (el) => el.child(div().text_color(
+          { failure: t.ansi1, pending: t.ansi3, success: t.ansi2 }[chk?.tone]).child(chk?.text))))
       .child(div().text_color(t.muted).child(relativeTime(r.updatedAt, now))));
 }
 

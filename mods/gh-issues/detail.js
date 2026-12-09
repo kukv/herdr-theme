@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { TextView, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import {
-  ISSUE_DETAIL_QUERY, avatarColor, issueCloseArgs, issueCommentArgs, issueTimeline, parseIssueDetail, quote,
+  ISSUE_DETAIL_QUERY, avatarColor, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
   relativeTime, splitRepo, tintBg,
 } from "./model.js";
 import { labelTag } from "./list.js";
@@ -242,9 +242,8 @@ function comments(view) {
   const t = theme();
   const issue = view.state.detail.issue;
   const now = Date.now();
-  const quoteReply = (c) => act(view, () => {
-    const cur = view.commentBox.value();
-    view.commentBox.set_value(cur.trim() === "" ? quote(c.body) : `${cur.replace(/\n+$/, "")}\n\n${quote(c.body)}`);
+  const reply = (c) => act(view, () => {
+    view.commentBox.set_value(mentionReply(view.commentBox.value(), c.author));
     view.commentBox.focus();
   });
   const comment = (c, i) => h_flex().gap(8).items_start()
@@ -254,8 +253,8 @@ function comments(view) {
         .child(div().font_medium().child(c.author))
         .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
       .child(markdown(`gh-issues-c-${i}`, c.body))
-      .child(h_flex().child(button(`gh-issues-quote-${i}`, "Quote reply",
-        { kind: "ghost", h: 22, px: 0, onClick: quoteReply(c) }))));
+      .child(h_flex().child(button(`gh-issues-reply-${i}`, "Reply",
+        { kind: "ghost", h: 22, px: 0, onClick: reply(c) }))));
   // タイムラインの出来事: 「↗ {user} linked #N · 1h」
   const event = (e) => h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
     .child(div().flex_none().w(20).flex().justify_center().child("↗"))
@@ -278,7 +277,7 @@ function commentBar(view) {
   };
   const open = d.issue.state === "OPEN";
   return h_flex().flex_none().gap(8).p(10).items_end().border_t_1().border_color(t.border)
-    .child(Textarea.new(view.commentBox).flex_1().min_w(0).min_h(32).px(10).py(6).rounded(8)
+    .child(Textarea.new(view.commentBox).flex_1().min_w(0).h(80).px(10).py(6).rounded(8)
       .border_1().border_color(t.border).text_size(12))
     .when(open, (el) => el.child(button("gh-issues-close-open", "Close issue", {
       h: 32, disabled: d.busy !== null,

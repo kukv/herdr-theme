@@ -28,7 +28,7 @@ export default class GhIssues extends View {
     if (panels) setShared("workspace.panels", panels);
     if (props()?.view === "button") return;
     this.gh = makeGh({ exec, home: home() });
-    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 1 });
+    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
     this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
     this.repoSearch.on("change", (_e, cx) => cx.notify());

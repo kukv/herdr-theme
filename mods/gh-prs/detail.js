@@ -2,13 +2,14 @@ import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
-  PR_DETAIL_QUERY, checkTotals, commentArgs, failedRunIds, fetchErrorLine, groupCommitsByDate, jobLogArgs, parsePrDetail,
-  parseRemotes, parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
+  groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
+  rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button, countTag, panelHeader } from "./ui.js";
 
-const DETAIL_TABS = [
+export const DETAIL_TABS = [
   { key: "overview", label: "Overview" },
   { key: "commits", label: "Commits" },
   { key: "checks", label: "Checks" },
@@ -79,6 +80,8 @@ export function loadDetail(view, cx) {
       }
     }
     if (pr) {
+      // 初めて読めたときは、デザインどおり失敗したジョブのログを開いておく
+      if (!d.pr) for (const id of autoExpandJobs(pr.checks)) openLog(view, cx, id);
       d.pr = pr;
       d.phase = "ready";
       d.opError = "";
@@ -249,9 +252,14 @@ function topBar(view) {
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
       .on_click(act(view, () => closeDetail(view)))
       .child(svg("mods/gh-prs/chevron-left.svg").size(14)).child("Pull requests"))
-    .child(div().flex_1().min_w(0).flex().justify_end().pr(6).text_size(11.5).text_color(t.muted)
-      .font_family(String(settings().font_family))
-      .child(div().min_w(0).truncate().child(d.repo)));
+    .child(h_flex().flex_1().min_w(0).gap(4).items_center().justify_end()
+      .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted)
+        .font_family(String(settings().font_family)).child(d.repo))
+      .when(d.pr !== null, (el) => el.child(h_flex().id("gh-prs-open-browser").flex_none().size(28)
+        .rounded(6).items_center().justify_center().cursor_pointer().text_color(t.muted)
+        .hover((s) => s.bg(t.hover))
+        .on_click(act(view, (_e, cx) => openUrl(view, cx, d.pr.url)))
+        .child(svg("mods/gh-prs/external.svg").size(13)))));
 }
 
 function titleBlock(pr) {
@@ -336,7 +344,12 @@ function emptyNote(text) {
   return div().py(8).text_size(12).text_color(theme().muted).child(text);
 }
 
-// コミットは古いものを上にし、日付ごとに見出しを付ける
+// コミットを herdr のメインのタブで開く。中身は gh-prs のコミットの画面
+function openCommitTab(repo, c) {
+  run("tab.new", { name: c.short, mod: "gh-prs", props: commitTabProps(repo, c.oid) });
+}
+
+// コミットは古いものを上にし、日付ごとに見出しを付ける。クリックするとタブで変更ファイルを開く
 function renderCommits(pr) {
   const t = theme();
   const mono = String(settings().font_family);
@@ -345,7 +358,9 @@ function renderCommits(pr) {
   return v_flex().children(groupCommitsByDate(pr.commits).map((g, gi) => v_flex().when(gi > 0, (el) => el.pt(14))
     .child(div().pb(6).text_size(11.5).text_color(t.muted).child(g.date))
     .children(g.commits.map((c) =>
-      h_flex().gap(12).py(10).items_start().border_b_1().border_color(t.border)
+      h_flex().id(`gh-prs-commit-${c.oid}`).gap(12).py(10).items_start().border_b_1().border_color(t.border)
+        .cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click(() => openCommitTab(pr.repo, c))
         .child(div().flex_none().size(7).mt(6).rounded_full().border_1().border_color(t.muted))
         .child(v_flex().flex_1().min_w(0).gap(4)
           .child(div().line_height("19.5px").child(c.headline))
@@ -365,19 +380,19 @@ function checkIcon(state) {
   return div().flex_none().w(14).text_color(color).child(icon);
 }
 
-// ログは Actions のジョブ（jobId と runId がある CheckRun）が失敗したときだけ開ける
-function hasLog(c) {
-  return c.kind === "run" && c.state === "failure" && c.jobId != null && c.runId != null;
-}
-
-// 失敗したジョブのログを開く・閉じる。取得したログはこの詳細を閉じるまで持つ
+// 失敗したジョブのログを開く・閉じる
 function toggleLog(view, cx, check) {
   const d = view.state.detail;
-  const id = check.jobId;
-  if (d.expanded.has(id)) {
-    d.expanded.delete(id);
+  if (d.expanded.has(check.jobId)) {
+    d.expanded.delete(check.jobId);
     return;
   }
+  openLog(view, cx, check.jobId);
+}
+
+// ログを開き、まだなければ取得する。取得したログはこの詳細を閉じるまで持つ
+function openLog(view, cx, id) {
+  const d = view.state.detail;
   d.expanded.add(id);
   const cached = d.logs.get(id);
   if (cached && cached.phase !== "error") return;
@@ -397,7 +412,7 @@ function toggleLog(view, cx, check) {
       scroll.scroll_to_item(1);
       d.logs.set(id, { phase: "ready", lines, message: "", scroll });
     } else {
-      d.logs.set(id, { phase: "error", lines: [], message: r.message || "Could not load the log." });
+      d.logs.set(id, { phase: "error", lines: [], message: logErrorMessage(r.message ?? "") });
     }
     cx.notify();
   });
@@ -498,7 +513,7 @@ function commentBar(view) {
       () => view.commentBox.set_value(""));
   };
   return h_flex().flex_none().gap(8).px(10).pt(10).items_end().border_t_1().border_color(t.border)
-    .child(Textarea.new(view.commentBox).flex_1().min_w(0).min_h(32).px(10).py(6).rounded(8)
+    .child(Textarea.new(view.commentBox).flex_1().min_w(0).h(80).px(10).py(6).rounded(8)
       .border_1().border_color(t.border).text_size(12))
     .child(button("gh-prs-comment", d.busy === "comment" ? "Commenting…" : "Comment",
       { h: 32, px: 14, disabled: d.busy !== null, onClick: act(view, submit) }));
@@ -507,17 +522,12 @@ function commentBar(view) {
 function footer(view) {
   const t = theme();
   const d = view.state.detail;
-  const pr = d.pr;
   return v_flex().flex_none()
     .when(d.opError !== "", (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.ansi1)
       .border_t_1().border_color(t.border).child(d.opError)))
     .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)))
     .child(h_flex().gap(8).p(10)
       .when(view.state.detailTab !== "overview", (el) => el.border_t_1().border_color(t.border))
-      .child(button("gh-prs-open-browser", "Open in browser", {
-        grow: true, h: 32,
-        onClick: act(view, (_e, cx) => openUrl(view, cx, pr.url)),
-      }))
       .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
         .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
       {

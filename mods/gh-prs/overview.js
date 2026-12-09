@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { Checkbox, Input, Popover, TextView, Textarea, h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 import {
-  avatarColor, closeArgs, hunkTail, mergeArgs, mergeBlocked, mergeBlockers, quote, relativeTime,
+  avatarColor, closeArgs, hunkTail, mentionReply, mergeArgs, mergeBlocked, mergeBlockers, prTimeline, relativeTime,
   replyThreadMutation, resolveThreadMutation, tintBg,
 } from "./model.js";
 import { act, askConfirm, runOp } from "./detail.js";
@@ -242,47 +242,44 @@ function thread(view, th, now) {
           { kind: "ghost", h: 24, px: 0, disabled: busy, onClick: act(view, resolve) })))));
 }
 
-function threads(view, now) {
+// 解決済みのスレッドは 1 件ずつ折りたたんだ行にし、クリックで開く
+function resolvedThread(view, th, now) {
   const t = theme();
   const d = view.state.detail;
-  const open = d.pr.threads.filter((th) => !th.resolved);
-  const resolved = d.pr.threads.filter((th) => th.resolved);
-  return v_flex().gap(12)
-    .child(heading("Review threads"))
-    .children(open.map((th) => thread(view, th, now)))
-    .children(resolved.map((th) => {
-      const shown = d.openResolved.has(th.id);
-      const row = h_flex().id(`gh-prs-resolved-${th.id}`).flex_none().h(34).px(10).gap(8).items_center()
-        .rounded(8).border_1().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer()
-        .hover((s) => s.bg(t.hover))
-        .on_click(act(view, () => {
-          if (shown) d.openResolved.delete(th.id);
-          else d.openResolved.add(th.id);
-        }))
-        .child(svg(`mods/gh-prs/${shown ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12))
-        .child(div().min_w(0).truncate().font_family(String(settings().font_family)).text_size(11)
-          .child(threadWhere(th)))
-        .child(div().flex_1())
+  const shown = d.openResolved.has(th.id);
+  const row = h_flex().id(`gh-prs-resolved-${th.id}`).flex_none().h(34).px(10).gap(8).items_center()
+    .rounded(8).border_1().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer()
+    .hover((s) => s.bg(t.hover))
+    .on_click(act(view, () => {
+      if (shown) d.openResolved.delete(th.id);
+      else d.openResolved.add(th.id);
+    }))
+    .child(svg(`mods/gh-prs/${shown ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12))
+    .child(div().min_w(0).truncate().font_family(String(settings().font_family)).text_size(11)
+      .child(threadWhere(th)))
+    .child(div().flex_1())
         .child(div().flex_none().child(`Resolved · ${th.comments.length}`));
-      return shown ? v_flex().gap(8).child(row).child(thread(view, th, now)) : row;
-    }));
+  return shown ? v_flex().gap(8).child(row).child(thread(view, th, now)) : row;
 }
 
+// コードへのコメント（スレッド）と通常のコメントを分けず、古い順に 1 列で並べる
 function conversation(view, now) {
   const d = view.state.detail;
-  const quoteReply = (c) => act(view, () => {
-    const cur = view.commentBox.value();
-    view.commentBox.set_value(cur.trim() === "" ? quote(c.body) : `${cur.replace(/\n+$/, "")}\n\n${quote(c.body)}`);
+  const reply = (c) => act(view, () => {
+    view.commentBox.set_value(mentionReply(view.commentBox.value(), c.author));
     view.commentBox.focus();
   });
   return v_flex().gap(12)
     .child(heading("Conversation"))
-    .children(d.pr.comments.map((c, i) => commentItem(`gh-prs-c-${i}`, c, now,
-      h_flex().child(button(`gh-prs-quote-${i}`, "Quote reply",
-        { kind: "ghost", h: 22, px: 0, onClick: quoteReply(c) })))));
+    .children(prTimeline(d.pr).map((x) => {
+      if (x.type === "thread") return x.item.resolved ? resolvedThread(view, x.item, now) : thread(view, x.item, now);
+      return commentItem(`gh-prs-c-${x.index}`, x.item, now,
+        h_flex().child(button(`gh-prs-reply-c-${x.index}`, "Reply",
+          { kind: "ghost", h: 22, px: 0, onClick: reply(x.item) })));
+    }));
 }
 
-// Overview: 状態、説明、レビュアーとラベル、Merge、スレッド、会話
+// Overview: 状態、説明、レビュアーとラベル、Merge、会話（スレッドとコメントを時系列で）
 export function renderOverview(view, _cx) {
   const pr = view.state.detail.pr;
   const now = Date.now();
@@ -291,6 +288,5 @@ export function renderOverview(view, _cx) {
     .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
     .when(pr.reviewers.length > 0 || pr.labels.length > 0, (el) => el.child(people(pr)))
     .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)))
-    .when(pr.threads.length > 0, (el) => el.child(threads(view, now)))
-    .when(pr.comments.length > 0, (el) => el.child(conversation(view, now)));
+    .when(pr.threads.length + pr.comments.length > 0, (el) => el.child(conversation(view, now)));
 }

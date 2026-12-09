@@ -9,7 +9,8 @@ import {
 import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
-import { closeDetail, openDetail, renderDetail } from "./detail.js";
+import { DETAIL_TABS, closeDetail, openDetail, renderDetail } from "./detail.js";
+import { initCommitTab, renderCommitTab } from "./commit.js";
 
 const COUNT_INTERVAL = 300000;
 const RETRY_DELAY = 30000;
@@ -26,6 +27,11 @@ export default class GhPrs extends View {
     this.menuOpen = false;
     this.updatedAt = null;
     if (checking()) return;
+    if (props()?.view === "commit") {
+      this.gh = makeGh({ exec, home: home() });
+      initCommitTab(this, props(), cx);
+      return;
+    }
     const panels = registerPanel(shared("workspace.panels"), "gh-prs");
     if (panels) setShared("workspace.panels", panels);
     this.gh = makeGh({ exec, home: home() });
@@ -34,7 +40,7 @@ export default class GhPrs extends View {
       cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
       return;
     }
-    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 1 });
+    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
     this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
     this.repoSearch.on("change", (_e, cx) => cx.notify());
@@ -123,7 +129,10 @@ export default class GhPrs extends View {
     if (!c) return;
     if (c.kind === "refresh") this.refresh(cx);
     else if (c.kind === "tab") {
-      if (PR_TABS.some((t) => t.key === c.name)) {
+      // 詳細を開いているときは詳細のタブ、そうでなければ一覧のタブを切り替える
+      if (this.state.detail && DETAIL_TABS.some((t) => t.key === c.name)) {
+        this.state.detailTab = c.name;
+      } else if (PR_TABS.some((t) => t.key === c.name)) {
         this.state.tab = c.name;
         closeDetail(this);
       }
@@ -133,6 +142,7 @@ export default class GhPrs extends View {
 
   render(cx) {
     if (props()?.view === "button") return renderButton(this, cx);
+    if (props()?.view === "commit") return renderCommitTab(this, cx);
     if (this.state.detail !== null) return renderDetail(this, cx);
     return renderList(this, cx);
   }

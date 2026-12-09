@@ -97,19 +97,22 @@ function mergeBox(view) {
   const merge = (_e, cx) => {
     if (d.confirm !== "merge") return askConfirm(view, cx, "merge");
     runOp(view, cx, "merge", () => view.gh.run(
-      mergeArgs({ repo: d.repo, number: d.number, method: d.method, admin: pr.canAdmin && d.admin })));
+      mergeArgs({ repo: d.repo, number: d.number, method: d.method, admin: pr.canAdmin && d.admin })),
+    (cx) => view.refresh(cx));
   };
   const close = (_e, cx) => {
     if (d.confirm !== "close") return askConfirm(view, cx, "close");
     const comment = view.closeBox.value();
     runOp(view, cx, "close", () => view.gh.run(closeArgs({ repo: d.repo, number: d.number, comment })),
-      () => { view.closeBox.set_value(""); d.closing = false; });
+      (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); });
   };
   const mergeLabel = d.busy === "merge" ? "Merging…"
     : d.confirm === "merge" ? "Confirm merge" : MERGE_LABELS[d.method];
   return v_flex().p(12).gap(10).rounded(8).border_1().border_color(t.border)
     .child(heading("Merge"))
-    .when(pr.mergeMethods.length > 0, (el) => el
+    .when(pr.isDraft, (el) => el.child(div().text_size(12).text_color(t.muted)
+      .child("Draft — mark ready for review on GitHub to merge")))
+    .when(!pr.isDraft && pr.mergeMethods.length > 0, (el) => el
       .child(h_flex().gap(2).p(2).rounded(7).bg(t.raised).children(pr.mergeMethods.map((m) =>
         h_flex().id(`gh-prs-method-${m}`).flex_1().h(24).rounded(5).items_center().justify_center()
           .text_size(12).cursor_pointer()
@@ -126,7 +129,7 @@ function mergeBox(view) {
           .text_color(t.surface).child(d.admin ? "✓" : ""))
         .child("Merge without waiting for requirements (--admin)"))))
     .child(h_flex().gap(8)
-      .when(pr.mergeMethods.length > 0, (el) => el.child(button("gh-prs-merge", mergeLabel,
+      .when(!pr.isDraft && pr.mergeMethods.length > 0, (el) => el.child(button("gh-prs-merge", mergeLabel,
         { grow: true, h: 32, kind: "primary", disabled: busy, onClick: merge })))
       .child(button("gh-prs-close-open", "Close…", {
         h: 32, disabled: busy, onClick: act(view, () => { d.closing = !d.closing; }),

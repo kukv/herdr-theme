@@ -396,7 +396,7 @@ export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones
   if (wt) {
     const space = spaces.find((s) => [s.folder, ...s.cwds].some((p) => underPath(p, wt.path)));
     if (space) return { kind: "goto", spaceId: space.id };
-    return { kind: "dialog", space: clone.spaceId, folder: clone.folder, branch: local, fetch: null };
+    return { kind: "open", folder: wt.path };
   }
   const remote = clone.remotes.find(matches);
   return {
@@ -406,4 +406,11 @@ export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones
     branch: local,
     fetch: ["-C", clone.folder, ...fetchArgs(remote.name, number, local)],
   };
+}
+
+// git fetch の stderr から、利用者に見せる 1 行を選ぶ。前後の空白は落とす
+export function fetchErrorLine(stderr) {
+  const lines = stderr.split("\n").filter((l) => l.trim() !== "");
+  const hit = lines.find((l) => /^(fatal|error):|^\s*!\s/.test(l)) ?? lines.at(-1);
+  return hit ? hit.trim() : "git fetch failed";
 }

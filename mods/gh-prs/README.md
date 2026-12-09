@@ -23,6 +23,7 @@ merge、close、コメント、返信、resolve、再実行は、実際の GitHu
 ## 必要なもの
 
 - `gh` CLI。`gh auth login` でログイン済みであること。
+- macOS。ブラウザで開く操作は macOS の `open` コマンドを使います。
 
 mod は次の場所から `gh` を探し、見つからなければログインシェル経由でも探します。
 

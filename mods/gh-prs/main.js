@@ -48,13 +48,19 @@ export default class GhPrs extends View {
     });
   }
 
-  // Review requested の件数だけを取り、shared でボタンに渡す。失敗したときは書かない
+  // Review requested の件数だけを取り、shared でボタンに渡す。失敗したときは null にしてバッジを消す
   fetchCount(cx) {
     if (window()?.visible === false) return;
     cx.spawn(async (_cx) => {
-      const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me") });
-      const n = r.data?.search?.issueCount;
-      if (r.state === "ok" && typeof n === "number") setShared("gh-prs.reviewCount", n);
+      let n = null;
+      try {
+        const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me") });
+        const count = r.data?.search?.issueCount;
+        if (r.state === "ok" && typeof count === "number") n = count;
+      } catch {
+        // 取れなかったときはバッジを消す
+      }
+      setShared("gh-prs.reviewCount", n);
     });
   }
 
@@ -85,6 +91,7 @@ export default class GhPrs extends View {
           s.message = r.message ?? "";
           s.searched = r.searched ?? [];
           this.menuOpen = false;
+          setShared("gh-prs.reviewCount", null);
         }
       } finally {
         this.loading = false;

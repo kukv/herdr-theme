@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
-  PR_DETAIL_QUERY, commentArgs, failedRunIds, jobLogArgs, parsePrDetail, parseRemotes,
+  PR_DETAIL_QUERY, commentArgs, failedRunIds, fetchErrorLine, jobLogArgs, parsePrDetail, parseRemotes,
   parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
@@ -81,6 +81,7 @@ export function loadDetail(view, cx) {
     if (pr) {
       d.pr = pr;
       d.phase = "ready";
+      d.opError = "";
       if (!pr.mergeMethods.includes(d.method)) d.method = pr.mergeMethods[0] ?? null;
       syncReplies(view, pr);
     } else if (d.pr) {
@@ -111,7 +112,7 @@ export function runOp(view, cx, key, task, onOk) {
     if (view.state.detail !== d) return;
     d.busy = null;
     if (r.state === "ok") {
-      if (onOk) onOk();
+      if (onOk) onOk(cx);
       loadDetail(view, cx);
     } else {
       d.opError = r.message || "The command failed.";
@@ -152,7 +153,7 @@ async function localClones() {
   return { clones, spaces: list };
 }
 
-// PR のブランチを worktree で開く。あれば移動し、なければ取得してから worktree のダイアログを開く
+// PR のブランチを worktree で開く。あれば移動するかスペースを作り、なければ取得してから worktree のダイアログを開く
 function openWorktree(view, cx) {
   const d = view.state.detail;
   if (!d || !d.pr || d.busy) return;
@@ -170,6 +171,8 @@ function openWorktree(view, cx) {
       });
       if (plan.kind === "goto") {
         run("space.select", { id: plan.spaceId });
+      } else if (plan.kind === "open") {
+        run("space.new", { folder: plan.folder });
       } else if (plan.kind === "missing") {
         error = `No local clone of ${pr.repo} is open in a space on this machine.`;
       } else {
@@ -178,7 +181,7 @@ function openWorktree(view, cx) {
           const r = await exec("git", plan.fetch, { timeout: FETCH_TIMEOUT });
           if (r.code !== 0) {
             ok = false;
-            error = r.stderr.trim().split("\n")[0] || "git fetch failed.";
+            error = fetchErrorLine(r.stderr);
           }
         }
         if (ok) {
@@ -194,6 +197,22 @@ function openWorktree(view, cx) {
     if (view.state.detail !== d) return;
     d.busy = null;
     d.opError = error;
+    cx.notify();
+  });
+}
+
+// URL をブラウザで開く。開けなかったら opError に出す
+function openUrl(view, cx, url) {
+  const d = view.state.detail;
+  cx.spawn(async (cx) => {
+    let ok;
+    try {
+      ok = (await exec("open", [url])).code === 0;
+    } catch {
+      ok = false;
+    }
+    if (ok || view.state.detail !== d) return;
+    d.opError = "Could not open the browser.";
     cx.notify();
   });
 }
@@ -286,7 +305,13 @@ function stateMessage(view) {
     .child(div().text_color(t.foreground).child("Could not load the pull request."))
     .child(div().child(text))
     .child(h_flex().child(button("gh-prs-detail-retry", "Retry",
-      { h: 28, onClick: (_e, cx) => loadDetail(view, cx) })));
+      {
+        h: 28,
+        onClick: (_e, cx) => {
+          d.phase = "loading";
+          loadDetail(view, cx);
+        },
+      })));
 }
 
 function emptyNote(text) {
@@ -391,7 +416,7 @@ function checkRow(view, c, i, last) {
     return row.when(!last, (el) => el.border_b_1().border_color(t.border))
       .when(Boolean(c.url), (el) => el.child(div().id(`gh-prs-check-link-${i}`).flex_none()
         .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .on_click(act(view, () => { exec("open", [c.url]).catch(() => {}); }))
+        .on_click(act(view, (_e, cx) => openUrl(view, cx, c.url)))
         .child("Details ↗")));
   }
   if (!hasLog(c)) return row.when(!last, (el) => el.border_b_1().border_color(t.border));
@@ -453,7 +478,7 @@ function footer(view) {
     .child(h_flex().gap(8).p(10)
       .child(button("gh-prs-open-browser", "Open in browser", {
         grow: true, h: 32,
-        onClick: act(view, () => { exec("open", [pr.url]).catch(() => {}); }),
+        onClick: act(view, (_e, cx) => openUrl(view, cx, pr.url)),
       }))
       .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
         .child(svg("mods/gh-prs/pr.svg").size(13)).child("Open in worktree"),

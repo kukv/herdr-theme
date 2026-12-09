@@ -49,6 +49,7 @@ function loadDetail(view, cx) {
     if (issue) {
       d.issue = issue;
       d.phase = "ready";
+      d.opError = "";
     } else if (d.issue) {
       d.opError = r.message || "Could not reload the issue.";
     } else {
@@ -77,7 +78,7 @@ function runOp(view, cx, key, task, onOk) {
     if (view.state.detail !== d) return;
     d.busy = null;
     if (r.state === "ok") {
-      if (onOk) onOk();
+      if (onOk) onOk(cx);
       loadDetail(view, cx);
     } else {
       d.opError = r.message || "The command failed.";
@@ -110,8 +111,20 @@ function act(view, fn) {
   };
 }
 
-function openUrl(url) {
-  exec("open", [url]).catch(() => {});
+// URL をブラウザで開く。開けなかったら opError に出す
+function openUrl(view, cx, url) {
+  const d = view.state.detail;
+  cx.spawn(async (cx) => {
+    let ok;
+    try {
+      ok = (await exec("open", [url])).code === 0;
+    } catch {
+      ok = false;
+    }
+    if (ok || view.state.detail !== d) return;
+    d.opError = "Could not open the browser.";
+    cx.notify();
+  });
 }
 
 function topBar(view) {
@@ -158,7 +171,13 @@ function stateMessage(view) {
     .child(div().text_color(t.foreground).child("Could not load the issue."))
     .child(div().child(text))
     .child(h_flex().child(button("gh-issues-detail-retry", "Retry",
-      { h: 28, onClick: (_e, cx) => loadDetail(view, cx) })));
+      {
+        h: 28,
+        onClick: (_e, cx) => {
+          d.phase = "loading";
+          loadDetail(view, cx);
+        },
+      })));
 }
 
 function heading(text) {
@@ -204,7 +223,7 @@ function meta(view) {
     : v_flex().gap(4).children(issue.linkedPrs.map((p, i) =>
       div().id(`gh-issues-linked-${i}`).cursor_pointer().text_color(t.ansi2)
         .hover((s) => s.text_color(t.foreground))
-        .on_click(act(view, () => openUrl(p.url)))
+        .on_click(act(view, (_e, cx) => openUrl(view, cx, p.url)))
         .child(`${p.repo === issue.repo ? "" : p.repo}#${p.number} ↗`)));
   return v_flex().gap(8).text_size(12.5)
     .child(metaRow("Assignees", assignees))
@@ -260,7 +279,7 @@ function closeBox(view) {
     if (d.confirm !== "close") return askConfirm(view, cx, "close");
     const comment = view.closeBox.value();
     runOp(view, cx, "close", () => view.gh.run(issueCloseArgs({ repo: d.repo, number: d.number, comment })),
-      () => { view.closeBox.set_value(""); d.closing = false; });
+      (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); });
   };
   return v_flex().flex_none().gap(8).px(10).pt(10).border_t_1().border_color(t.border)
     .child(div().text_size(12).text_color(t.muted).child("Close comment (optional)"))
@@ -287,7 +306,7 @@ function footer(view) {
     .child(commentBar(view))
     .child(h_flex().gap(8).p(10)
       .child(button("gh-issues-open-browser", "Open in browser", {
-        grow: true, h: 32, onClick: act(view, () => openUrl(issue.url)),
+        grow: true, h: 32, onClick: act(view, (_e, cx) => openUrl(view, cx, issue.url)),
       }))
       .when(open, (el) => el.child(button("gh-issues-close-open", "Close issue", {
         grow: true, h: 32, disabled: d.busy !== null,

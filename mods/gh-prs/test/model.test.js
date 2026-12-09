@@ -42,6 +42,7 @@ import {
   fetchArgs,
   forkBranchName,
   worktreePlan,
+  fetchErrorLine,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -555,14 +556,12 @@ test("worktreePlan: goto when a space is under the worktree path", () => {
   assert.deepEqual(worktreePlan(input), { kind: "goto", spaceId: "sp-fx" });
 });
 
-test("worktreePlan: dialog without fetch when worktree exists but no space", () => {
+test("worktreePlan: open a new space on the worktree when it exists but no space shows it", () => {
   const input = {
     ...planBase,
     clones: [{ ...repoClone, worktrees: [...repoClone.worktrees, { path: "/work/widgets-fx", branch: "feature-x" }] }],
   };
-  assert.deepEqual(worktreePlan(input), {
-    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x", fetch: null,
-  });
+  assert.deepEqual(worktreePlan(input), { kind: "open", folder: "/work/widgets-fx" });
 });
 
 test("worktreePlan: dialog with fetch when no worktree", () => {
@@ -590,6 +589,21 @@ test("worktreePlan: fork PR on main does not goto main checkout", () => {
     kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "pr-12",
     fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:pr-12"],
   });
+});
+
+test("fetchErrorLine: picks the rejection line over the From line", () => {
+  const stderr = "From github.com:example-org/widgets\n ! [rejected]        refs/pull/12/head -> feature-x  (non-fast-forward)\n";
+  assert.equal(fetchErrorLine(stderr), "! [rejected]        refs/pull/12/head -> feature-x  (non-fast-forward)");
+});
+
+test("fetchErrorLine: picks a fatal line", () => {
+  assert.equal(fetchErrorLine("fatal: couldn't find remote ref pull/9/head\n"),
+    "fatal: couldn't find remote ref pull/9/head");
+});
+
+test("fetchErrorLine: falls back to the last non-empty line, then a fixed message", () => {
+  assert.equal(fetchErrorLine("first\nsecond\n\n"), "second");
+  assert.equal(fetchErrorLine(""), "git fetch failed");
 });
 
 test("graphqlArgs skips null and undefined vars", () =>

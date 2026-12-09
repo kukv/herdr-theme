@@ -202,7 +202,7 @@ Merge と Close は、1 回目のクリックで「Confirm …」に変わり、
 
 - ローカルマシンのスペースについて、`git -C <folder> remote -v` で clone を探し、PR のベースリポジトリに一致するリモートを使う
 - `git worktree list --porcelain` で、そのブランチの worktree があるか確かめる。あれば、そのパスを folder か cwd に持つスペースを `space.select` する
-- ブランチ名は `headRefName` を使う。fetch が非 fast-forward で失敗したときは、強制せずにエラーを表示する
+- ブランチ名は `headRefName` を使う。ただし、フォークから来た PR（`isCrossRepository`）は `pr-<番号>` にする（ユーザーが決定）。Open in worktree は実機では確かめず、テストだけで確かめる（ユーザーが決定）。fetch が非 fast-forward で失敗したときは、強制せずにエラーを表示する
 
 ### 見た目
 

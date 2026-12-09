@@ -4,11 +4,9 @@ import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, scrollToCard, treeToggle } from "./tree.js";
 import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
-import { MAX_FILE_LINES, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
+import { MAX_FILE_LINES, OPEN_BUDGET, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
-// 大きなコミットで描画が止まらないよう、最初から開いておく行数の合計を抑える（1 ファイルの上限は MAX_FILE_LINES）
-export const OPEN_BUDGET = 1500;
 
 // herdr のメインのタブに開くコミットの画面。props は commitTabProps(repo, sha)
 export function initCommitTab(view, p, cx) {

@@ -646,13 +646,16 @@ export function canSubmitReview({ event, body, drafts }) {
   return event === "APPROVE" || body.trim() !== "" || drafts.length > 0;
 }
 
-// shared に保存した書き溜めを読む。送信のクエリに埋めるので、形の合わないコメントは捨てる
+// shared に保存した書き溜めを読む。送信のクエリに埋めるので、形の合わないコメントは捨てる。
+// 同じ id が重なっていれば最初の 1 件だけを残す
 export function savedDrafts(saved) {
   const headRefOid = typeof saved?.headRefOid === "string" ? saved.headRefOid : null;
   const list = Array.isArray(saved?.comments) ? saved.comments : [];
+  const seen = new Set();
   const comments = list.filter((c) => c !== null && typeof c === "object"
     && typeof c.id === "string" && typeof c.path === "string" && typeof c.body === "string"
-    && Number.isInteger(c.line) && (c.side === "LEFT" || c.side === "RIGHT"));
+    && Number.isInteger(c.line) && (c.side === "LEFT" || c.side === "RIGHT")
+    && !seen.has(c.id) && seen.add(c.id));
   return { headRefOid, comments };
 }
 
@@ -724,6 +727,8 @@ export function numberedPatchLines(patch) {
 
 // 大きなコミットで描画が止まらないよう、1 ファイルに出す diff の行数の上限
 export const MAX_FILE_LINES = 300;
+// 大きなコミットで描画が止まらないよう、最初から開いておく行数の合計を抑える（1 ファイルの上限は MAX_FILE_LINES）
+export const OPEN_BUDGET = 1500;
 
 // 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
 export function limitPatch(lines, max) {

@@ -1196,6 +1196,12 @@ test("savedDrafts keeps only well-formed comments", () => {
   assert.deepEqual(savedDrafts(saved), { headRefOid: "abc", comments: [ok, { ...ok, id: "8", side: "LEFT" }] });
   assert.equal(savedDrafts({ comments: [] }).headRefOid, null);
 });
+test("savedDrafts keeps the first comment of each id", () => {
+  const a = { id: "1", path: "a.js", line: 3, side: "RIGHT", body: "first" };
+  const b = { id: "2", path: "a.js", line: 4, side: "RIGHT", body: "other" };
+  const saved = { headRefOid: "abc", comments: [a, b, { ...a, body: "second" }] };
+  assert.deepEqual(savedDrafts(saved).comments, [a, b]);
+});
 test("putDraft replaces the same id or appends", () => {
   const a = { id: "a", body: "1" };
   const b = { id: "b", body: "2" };

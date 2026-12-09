@@ -3,11 +3,10 @@ import { Radio, ScrollHandle, Textarea, TextareaState, h_flex, v_flex } from "gp
 import { exec, settings, setShared, shared, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, scrollToCard, treeToggle } from "./tree.js";
-import { OPEN_BUDGET } from "./commit.js";
 import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
 import { button } from "./ui.js";
 import {
-  MAX_FILE_LINES, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
+  MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
   reviewEvents, reviewPosition, savedDrafts, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
@@ -249,7 +248,10 @@ function fileCard(view, f, i) {
           ...limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES),
           moreUrl: `${r.head.url}/files`,
           rowExtra: rowExtra(view, f),
-          onLineClick: (l, _i, cx) => openCompose(view, { path: f.path, ...reviewPosition(l) }, null, cx),
+          // 閉じた PR には送れないので、行のクリックでコメント欄を開かない
+          onLineClick: r.head.state === "OPEN"
+            ? (l, _i, cx) => openCompose(view, { path: f.path, ...reviewPosition(l) }, null, cx)
+            : undefined,
         })));
 }
 

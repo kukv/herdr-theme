@@ -1,0 +1,149 @@
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { settings, theme } from "herdr";
+import { ISSUE_TABS, filterByRepo, relativeTime, repoOptions, tabCounts } from "./model.js";
+import { pill } from "./ui.js";
+
+function iconButton(id, icon, onClick, spinning) {
+  const t = theme();
+  const s = svg(icon).size(14);
+  return h_flex().id(id).flex_none().size(28).rounded(6).items_center().justify_center()
+    .cursor_pointer().text_color(t.muted).hover((st) => st.bg(t.hover))
+    .on_click(onClick)
+    .child(spinning ? s.spin(900) : s);
+}
+
+function repoChip(view) {
+  const t = theme();
+  const repo = view.state.repo;
+  const open = view.menuOpen;
+  return h_flex().id("gh-issues-repo").flex_none().h(26).px(9).gap(5).rounded(7).items_center()
+    .cursor_pointer().text_size(12).border_1()
+    .border_color(open ? t.accent : repo ? t.input : t.border)
+    .when(repo !== null, (el) => el.bg(t.raised))
+    .on_click((_e, cx) => { view.menuOpen = !view.menuOpen; cx.notify(); })
+    .child(div().text_color(t.muted).child("Repository"))
+    .child(div().max_w(140).truncate().child(repo === null ? "All" : repo.split("/")[1]))
+    .child(div().text_color(t.muted).text_size(10).child("▾"));
+}
+
+function header(view, cx) {
+  const t = theme();
+  return h_flex().flex_none().h(42).pl(14).pr(10).gap(8).items_center()
+    .border_b_1().border_color(t.border)
+    .child(svg("mods/gh-issues/issue.svg").size(16).text_color(t.muted))
+    .child(div().font_medium().child("Issues"))
+    .child(div().flex_1())
+    .when(view.state.phase === "ready", (el) => el.child(repoChip(view)))
+    .child(iconButton("gh-issues-refresh", "mods/gh-issues/refresh.svg",
+      (_e, cx) => view.refresh(cx), view.loading));
+}
+
+function tabBar(view) {
+  const t = theme();
+  const { lists, repo, tab } = view.state;
+  const counts = lists ? tabCounts(lists, repo) : {};
+  return h_flex().flex_none().gap(18).px(14).border_b_1().border_color(t.border).children(
+    ISSUE_TABS.map((pt) => {
+      const active = pt.key === tab;
+      const count = lists ? String(counts[pt.key]) + (lists[pt.key].truncated ? "+" : "") : null;
+      return h_flex().id(`gh-issues-tab-${pt.key}`).h(38).gap(6).items_center().cursor_pointer()
+        .text_size(12.5).border_b(2).border_color(active ? t.foreground : t.surface)
+        .text_color(active ? t.foreground : t.muted)
+        .on_click((_e, cx) => { view.state.tab = pt.key; cx.notify(); })
+        .child(pt.label)
+        .when(count !== null, (el) => el.child(
+          pill(count, active ? t.selected : t.raised, active ? t.foreground : t.muted)));
+    }));
+}
+
+function row(view, r, now) {
+  const t = theme();
+  return h_flex().id(`gh-issues-row-${r.repo}#${r.number}`).flex_none().w_full().gap(10).items_start()
+    .px(14).py(11).border_b_1().border_color(t.border)
+    .cursor_pointer().hover((s) => s.bg(t.hover))
+    .on_click((_e, cx) => view.openDetail(r.repo, r.number, cx))
+    .child(svg("mods/gh-issues/issue.svg").flex_none().size(16).text_color(t.ansi2))
+    .child(v_flex().flex_1().min_w(0).gap(5)
+      .child(div().min_w(0).truncate().child(r.title))
+      .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
+        .child(div().truncate().child(`${r.repo}#${r.number}`))
+        .child(div().flex_none().child("·"))
+        .child(div().flex_none().child(relativeTime(r.updatedAt, now)))));
+}
+
+function message(lines) {
+  const t = theme();
+  return v_flex().flex_1().px(14).py(24).gap(8).text_size(12).text_color(t.muted).children(lines);
+}
+
+function body(view) {
+  const t = theme();
+  const s = view.state;
+  if (s.phase === "loading") {
+    return message([h_flex().gap(6)
+      .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
+      .child("Loading issues…")]);
+  }
+  if (s.phase === "not-found") {
+    return message([
+      div().text_color(t.foreground).child("gh was not found."),
+      div().child("Searched:"),
+      v_flex().gap(2).font_family(String(settings().font_family)).children(
+        (s.searched ?? []).map((p) => div().child(p))),
+      div().child("Install the GitHub CLI and press refresh."),
+    ]);
+  }
+  if (s.phase === "not-logged-in") {
+    return message([
+      div().text_color(t.foreground).child("gh is not logged in."),
+      h_flex().gap(4).child("Run").child(div().font_family(String(settings().font_family))
+        .text_color(t.foreground).child("gh auth login")).child("in a terminal, then refresh."),
+    ]);
+  }
+  if (s.phase === "error") {
+    return message([
+      div().text_color(t.foreground).child("Could not load issues."),
+      div().child(s.message || "Unknown error"),
+      h_flex().child(h_flex().id("gh-issues-retry").h(28).px(12).rounded(7).items_center()
+        .border_1().border_color(t.input).text_color(t.foreground).cursor_pointer()
+        .hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => view.refresh(cx)).child("Retry")),
+    ]);
+  }
+  const rows = filterByRepo(s.lists[s.tab].rows, s.repo);
+  if (rows.length === 0) return message([div().child("No issues.")]);
+  const now = Date.now();
+  return v_flex().id("gh-issues-rows").flex_1().min_h(0).overflow_y_scrollbar()
+    .children(rows.map((r) => row(view, r, now)));
+}
+
+function menuItem(view, label, value) {
+  const t = theme();
+  const on = view.state.repo === value;
+  return h_flex().id(`gh-issues-repo-${value ?? "*"}`).flex_none().h(30).px(8).gap(6).rounded(6)
+    .items_center().cursor_pointer().text_size(12.5)
+    .when(on, (el) => el.bg(t.selected))
+    .hover((s) => s.bg(t.hover))
+    .on_click((_e, cx) => { view.state.repo = value; view.menuOpen = false; cx.notify(); })
+    .child(div().flex_none().w(14).child(on ? "✓" : ""))
+    .child(div().flex_1().min_w(0).truncate().child(label));
+}
+
+function repoMenu(view) {
+  const options = repoOptions(view.state.lists);
+  return v_flex().id("gh-issues-repo-menu").flex_1().min_h(0).overflow_y_scrollbar().p(6)
+    .child(menuItem(view, "All", null))
+    .children(options.map((o) => menuItem(view, o, o)));
+}
+
+// パネル: ヘッダ、タブ、一覧 (フィルターを開いているときは候補の一覧)
+export function renderList(view, cx) {
+  const t = theme();
+  const s = view.state;
+  const showMenu = view.menuOpen && s.phase === "ready" && s.lists !== null;
+  return v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
+    .child(header(view, cx))
+    .when(showMenu, (el) => el.child(repoMenu(view)))
+    .when(!showMenu, (el) => el.child(tabBar(view)).child(body(view)));
+}

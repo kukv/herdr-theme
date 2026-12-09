@@ -224,7 +224,7 @@ function clickRow(view, row, shift, cx) {
 function showFile(r, i, cx) {
   r.collapsed.delete(i);
   r.rows = null;
-  scrollToFile(r.list, reviewRows(r), i);
+  scrollToFile(r.list, reviewRows(r), i, cx);
   cx.notify();
 }
 
@@ -325,7 +325,8 @@ function orphanDrafts(view) {
   return v_flex().flex_none().mx(14).mt(10).rounded(8).border_1().border_color(theme().border).overflow_hidden()
     .children(orphans.map((d) => draftView(d, true, {
       action: button(`gh-prs-review-delete-${d.id}`, "Delete", {
-        kind: "ghost", h: 22, px: 6, rounded: 5, onClick: (_e, cx) => deleteDraft(view, d.id, cx),
+        // 見出しの行（高さ 18）に収める
+        kind: "ghost", h: 18, px: 6, rounded: 4, onClick: (_e, cx) => deleteDraft(view, d.id, cx),
       }),
     })));
 }

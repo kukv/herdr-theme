@@ -91,7 +91,7 @@ function commitRows(c) {
 function showFile(c, i, cx) {
   c.collapsed.delete(i);
   c.rows = null;
-  scrollToFile(c.list, commitRows(c), i);
+  scrollToFile(c.list, commitRows(c), i, cx);
   cx.notify();
 }
 

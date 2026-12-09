@@ -91,7 +91,7 @@ import {
   diffRows,
   estimateTextHeight,
   contentWidth,
-  scrollTargetForTop,
+  scrollStepsForTop,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1295,25 +1295,27 @@ test("submitReviewMutation sends startLine and startSide for ranges", () => {
 });
 
 // --- diff の仮想リスト ---
-test("estimateTextHeight: 19px per wrapped line, 7px per half-width and 13px per full-width character", () => {
+test("estimateTextHeight: 19px per line, 8px per half-width and 13px per full-width character, one spare line when it wraps", () => {
   assert.equal(estimateTextHeight("abc", 700), 19);
   assert.equal(estimateTextHeight("", 700), 19);
-  // 100 文字 × 7px = 700px は 350px の幅で 2 行
-  assert.equal(estimateTextHeight("a".repeat(100), 350), 38);
-  assert.equal(estimateTextHeight("a".repeat(101), 350), 57);
-  // 全角 30 文字 × 13px = 390px は 200px の幅で 2 行
-  assert.equal(estimateTextHeight("あ".repeat(30), 200), 38);
+  // 87 文字 × 8px = 696px は 700px の幅に収まる（1 行）
+  assert.equal(estimateTextHeight("a".repeat(87), 700), 19);
+  // 88 文字 × 8px = 704px は 2 行に折り返すので、予備の 1 行を足して 3 行
+  assert.equal(estimateTextHeight("a".repeat(88), 700), 57);
+  // 全角 30 文字 × 13px = 390px は 200px の幅で 2 行、予備を足して 3 行
+  assert.equal(estimateTextHeight("あ".repeat(30), 200), 57);
   // 段落ごとに数える（空の段落も 1 行）
   assert.equal(estimateTextHeight("a\n\nb", 700), 57);
 });
 
 test("contentWidth: the longest line plus the number and sign columns, at least the view width", () => {
   const patches = [numberedPatchLines("@@ -1 +1 @@\n-ab\n+abcdef"), numberedPatchLines("@@ -1 +1 @@\n+あい")];
-  // 一番長いのは "@@ -1 +1 @@"（11 文字 × 7px）。番号と記号の欄 124px と余白 24px を足す
-  assert.equal(contentWidth(patches, 0), 11 * 7 + 124 + 24);
+  // 一番長いのは "@@ -1 +1 @@"（11 文字）。1 文字 0.64 × 11.5px、その 5% 増しを切り上げて 86px。
+  // 番号と記号の欄 124px と余白 24px を足す
+  assert.equal(contentWidth(patches, 0), 86 + 124 + 24);
   assert.equal(contentWidth(patches, 1000), 1000);
-  // 全角は 2 文字、タブは 4 文字に数える
-  assert.equal(contentWidth([numberedPatchLines("@@ -1 +1 @@\n+あいうえおか\tx")], 0), (1 + 12 + 4 + 1) * 7 + 124 + 24);
+  // 全角は 2 文字、タブは 4 文字に数える（18 文字 → 140px）
+  assert.equal(contentWidth([numberedPatchLines("@@ -1 +1 @@\n+あいうえおか\tx")], 0), 140 + 124 + 24);
   assert.equal(contentWidth([[]], 300), 300);
 });
 
@@ -1384,9 +1386,9 @@ test("diffRows: comment rows are tall enough for their text", () => {
   ] }];
   const drafts = [{ id: "d", path: "a.js", line: 1, side: "RIGHT", body: long }];
   const rows = rowsOf({ threads, drafts, width: 624 });
-  // 本文の幅は 624 - 24 = 600px。200 文字 × 7px = 1400px は 3 行
+  // 本文の幅は 624 - 24 = 600px。200 文字 × 8px = 1600px は 3 行、予備を足して 4 行
   const body = estimateTextHeight(long, 600);
-  assert.equal(body, 57);
+  assert.equal(body, 76);
   // スレッド: 上下の余白 16 + 枠 2 + 印の行 18 + 間 8 + 各コメント（見出し 18 + 間 2 + 本文）+ コメントの間 8
   assert.equal(rows.find((r) => r.key === "t:T").height, 16 + 2 + 18 + 8 + (18 + 2 + body) + 8 + (18 + 2 + 19));
   // 書き溜め: 上下の余白 16 + 枠 2 + 見出し 18 + 間 4 + 本文
@@ -1400,15 +1402,22 @@ test("diffRows: keys are unique", () => {
   assert.equal(new Set(keys).size, keys.length);
 });
 
-test("scrollTargetForTop: the row whose reveal puts the target row at the top", () => {
+test("scrollStepsForTop: the rows to reveal, frame by frame, so that the target row ends up at the top", () => {
   const heights = [40, 18, 18, 18, 18, 18, 18, 10, 40, 18, 18, 18, 18];
   // 上にある行（または今の上端の行）へは、その行をそのまま見せる（上の端に揃う）
-  assert.equal(scrollTargetForTop(heights, 1, 100, 50), 1);
-  assert.equal(scrollTargetForTop(heights, 8, 158, 50), 8);
+  assert.deepEqual(scrollStepsForTop(heights, 1, 100, 50), [1]);
+  assert.deepEqual(scrollStepsForTop(heights, 8, 158, 50), [8]);
   // 下にある行（8 番は上端 158）。下端が 158 + 60 = 218 以下の一番後ろの行（9 番、下端 216）を見せる
-  assert.equal(scrollTargetForTop(heights, 8, 0, 60), 9);
-  // 行が足りなければ最後の行
-  assert.equal(scrollTargetForTop(heights, 8, 0, 500), 12);
+  assert.deepEqual(scrollStepsForTop(heights, 8, 0, 60), [9]);
+  // 行が足りない（リストの終わりまで見えている）ときは、それ以上動かせないので最後の行
+  assert.deepEqual(scrollStepsForTop(heights, 8, 0, 500), [12]);
   // 目的の行が表示の高さより高いときは、その行
-  assert.equal(scrollTargetForTop([10, 100, 10], 1, 0, 50), 1);
+  assert.deepEqual(scrollStepsForTop([10, 100, 10], 1, 0, 50), [1]);
+  // 目的の行が見えていて次の行が高い（1 回では上端に揃えられない）ときは、表示の外の最初の行を見せて
+  // 目的の行を上へ追い越させ、次のフレームで目的の行を見せる
+  assert.deepEqual(scrollStepsForTop([100, 40, 300, 50, 50], 1, 0, 200), [2, 1]);
+  // 目的の行が表示の外でも、1 回では上端から 18px より離れてしまう（次の行が高い）ときは 2 回に分ける
+  assert.deepEqual(scrollStepsForTop([500, 40, 300, 50], 1, 0, 200), [2, 1]);
+  // 1 回で上端から 18px 以内に来るなら 1 回（下端 594、揃えたい位置 600）
+  assert.deepEqual(scrollStepsForTop([500, 40, 18, 18, 18, 300], 1, 0, 100), [4]);
 });

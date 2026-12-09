@@ -1,10 +1,18 @@
 import { div, svg } from "gpui-kit";
 import { Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { settings, theme } from "herdr";
-import { DIFF_ALPHA, scrollTargetForTop, tintBg } from "./model.js";
+import { DIFF_ALPHA, scrollStepsForTop, tintBg } from "./model.js";
 
 // 表示幅を測る前の最初のフレームで使う幅
 const DEFAULT_WIDTH = 800;
+// ツリーからの移動を 2 回に分けるときの、2 回目までの待ち（1 回目のスクロールが描かれてから）
+const STEP_MS = 50;
+// タブを描くときの空白（Text はタブを幅なしで描くため。幅の見積もりもタブを 4 文字に数える）
+const TAB = "    ";
+
+function expandTabs(text) {
+  return text.replaceAll("\t", TAB);
+}
 
 function numberCell(n, t) {
   return div().flex_none().w(48).px(8).text_right().text_color(t.muted).child(n === null ? "" : String(n));
@@ -17,10 +25,10 @@ function lineRow(l, { selected = false, pointer = false } = {}) {
   if (l.kind === "hunk" || l.kind === "note") {
     return row.when(l.kind === "hunk", (el) => el.bg(t.raised))
       .child(numberCell(null, t)).child(numberCell(null, t)).child(div().flex_none().w(16))
-      .child(div().pr(12).whitespace_nowrap().text_color(l.kind === "hunk" ? t.accent : t.muted).child(l.text));
+      .child(div().pr(12).whitespace_nowrap().text_color(l.kind === "hunk" ? t.accent : t.muted).child(expandTabs(l.text)));
   }
   const sign = { add: t.ansi2, del: t.ansi1 }[l.kind] ?? t.muted;
-  const body = l.text.slice(1);
+  const body = expandTabs(l.text.slice(1));
   return row
     .when(l.kind === "add", (el) => el.bg(tintBg(t.ansi2, DIFF_ALPHA)))
     .when(l.kind === "del", (el) => el.bg(tintBg(t.ansi1, DIFF_ALPHA)))
@@ -114,9 +122,16 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
     .child(Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0());
 }
 
-// ファイル index の見出しの行が仮想リストの上端に来るまでスクロールする（rows は次のフレームで描く行）
-export function scrollToFile(list, rows, index) {
+// ファイル index の見出しの行が仮想リストの上端に来るまでスクロールする（rows は次のフレームで描く行）。
+// 1 回で揃えられないときは、次のフレームでもう 1 回動かす（scrollStepsForTop）
+export function scrollToFile(list, rows, index, cx) {
   const h = list.handle;
   const i = rows.findIndex((r) => r.key === `f:${index}`);
-  h.scroll_to_item(scrollTargetForTop(rows.map((r) => r.height), i, h.offset().y, h.viewport_size().height), "top");
+  const [first, second] = scrollStepsForTop(rows.map((r) => r.height), i, h.offset().y, h.viewport_size().height);
+  h.scroll_to_item(first, "top");
+  if (second === undefined) return;
+  cx.timer.after(STEP_MS, (cx) => {
+    h.scroll_to_item(second, "top");
+    cx.notify();
+  });
 }

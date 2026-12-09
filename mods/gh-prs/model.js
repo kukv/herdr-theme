@@ -763,9 +763,14 @@ export function numberedPatchLines(patch) {
 
 // --- diff の仮想リスト ---
 // 見積もりは多めに取る（切れるより余白が出るほうがよい）。高さと幅の数は review.js / diff.js の描画と合わせる
+// コメントの本文（12.5px の UI のフォント）の 1 行の高さと、1 文字の幅（半角は広めに 8px）
 const TEXT_LINE = 19;
-const HALF_PX = 7;
+const HALF_PX = 8;
 const FULL_PX = 13;
+// diff の本文（11.5px の等幅のフォント）の 1 文字の幅。changes mod と同じく 0.64 × 文字の大きさで見積もる
+const MONO_PX = 0.64 * 11.5;
+// 一番長い行の幅に足す割合（フォントの差で行の終わりが届かなくならないように）
+const DIFF_TAIL = 1.05;
 // 番号（48px × 2）、記号（16px）、本文の右の余白（12px）
 const DIFF_GUTTER = 124;
 // 一番長い行の右に足す余白
@@ -788,23 +793,27 @@ function columns(text) {
   return n;
 }
 
-// コメントの本文を width の幅で折り返したときの高さ（px）。段落ごとに、全角 13px・半角 7px で数える
+// コメントの本文を width の幅で折り返したときの高さ（px）。段落ごとに、全角 13px・半角 8px で数える。
+// 単語の折り返しで行の終わりが余るので、折り返す段落には 1 行を足す
 export function estimateTextHeight(text, width) {
   const w = Math.max(width, 1);
   let lines = 0;
   for (const para of text.split("\n")) {
     let px = 0;
     for (const ch of para) px += isWide(ch) ? FULL_PX : HALF_PX;
-    lines += Math.max(1, Math.ceil(px / w));
+    const n = Math.max(1, Math.ceil(px / w));
+    lines += n > 1 ? n + 1 : n;
   }
   return lines * TEXT_LINE;
 }
 
-// diff の中身の幅。一番長い行（全角 2・半角 1 の文字数 × 7px）に番号と記号の欄を足す。表示幅より狭くはしない
+// diff の中身の幅。一番長い行（全角 2・半角 1・タブ 4 の文字数 × MONO_PX）の 5% 増しに番号と記号の欄を足す。
+// 表示幅より狭くはしない
 export function contentWidth(patches, viewWidth) {
   let longest = 0;
   for (const lines of patches) for (const l of lines) longest = Math.max(longest, columns(l.text));
-  return longest === 0 ? viewWidth : Math.max(viewWidth, longest * HALF_PX + DIFF_GUTTER + DIFF_SLACK);
+  if (longest === 0) return viewWidth;
+  return Math.max(viewWidth, Math.ceil(longest * MONO_PX * DIFF_TAIL) + DIFF_GUTTER + DIFF_SLACK);
 }
 
 // 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、Resolved / outdated の印の行 18 と間 8、
@@ -853,21 +862,38 @@ export function diffRows({ files, patches, collapsed, drafts, outdated, threads,
   return rows;
 }
 
-// 行 index を仮想リストの上端に揃えるために scroll_to_item に渡す行。scroll_to_item は最小の移動で見せるだけなので、
-// 下にある行は下端に揃ってしまう。そこで、上にある行はそのまま、下にある行は「下端に揃えると index が上端に来る」行
-// （下端が index の上端 + 表示の高さ以下の、一番後ろの行）を返す。heights は行の高さ、offset と viewport は今の位置と表示の高さ
-export function scrollTargetForTop(heights, index, offset, viewport) {
+// 1 回のスクロールで、目的の行が上端からこれだけ下に残るなら 1 回で済ませる（diff の 1 行分）
+const SCROLL_SLACK = 18;
+
+// 行 index を仮想リストの上端に揃えるために、フレームごとに scroll_to_item で見せる行の列。
+// scroll_to_item は最小の移動で見せるだけなので、下にある行は下端に揃ってしまう。そこで、
+// - 上にある行（今の上端より上）はそのまま見せる（上端に揃う）
+// - 下にある行は「下端に揃えると index が上端に来る」行（下端が index の上端 + 表示の高さ以下の、一番後ろの行）を見せる。
+//   ただし、それで index が上端から SCROLL_SLACK より下に残る（次の行が高い）か、その行がもう見えていて動かないときは、
+//   下端が index の上端 + 表示の高さ以上の最初の行を見せて index を上へ追い越させ、次のフレームで index を見せる
+//   （上にある行になるので上端に揃う）。そういう行がなければ（リストの終わり）最後の行まで動かす
+// heights は行の高さ、offset と viewport は今の位置と表示の高さ
+export function scrollStepsForTop(heights, index, offset, viewport) {
   let top = 0;
   for (let i = 0; i < index; i++) top += heights[i];
-  if (top <= offset) return index;
+  if (top <= offset) return [index];
+  const goal = top + viewport;
   let target = index;
+  let targetBottom = top + heights[index];
   let bottom = top;
   for (let j = index; j < heights.length; j++) {
     bottom += heights[j];
-    if (bottom > top + viewport) break;
+    if (bottom > goal) break;
     target = j;
+    targetBottom = bottom;
   }
-  return target;
+  if (goal - targetBottom <= SCROLL_SLACK && targetBottom > offset + viewport) return [target];
+  let end = top;
+  for (let j = index; j < heights.length; j++) {
+    end += heights[j];
+    if (end >= goal) return [j, index];
+  }
+  return [heights.length - 1];
 }
 
 // 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。

@@ -433,7 +433,8 @@ function checkRow(view, c, i, last) {
     .child(div().flex_1().min_w(0).truncate().child(c.name))
     .when(c.duration != null, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(c.duration)));
   if (c.kind === "status") {
-    return row.when(!last, (el) => el.border_b_1().border_color(t.border))
+    return row.when(c.state === "failure", (el) => el.bg(tintBg(t.ansi1, 0.06)))
+      .when(!last, (el) => el.border_b_1().border_color(t.border))
       .when(Boolean(c.url), (el) => el.child(div().id(`gh-prs-check-link-${i}`).flex_none()
         .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .on_click(act(view, (_e, cx) => openUrl(view, cx, c.url)))

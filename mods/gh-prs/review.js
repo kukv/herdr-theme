@@ -6,7 +6,7 @@ import { renderTree, treeToggle } from "./tree.js";
 import { loadErrorView, loadingView } from "./card.js";
 import { button } from "./ui.js";
 import {
-  REVIEW_HEAD_QUERY, canSubmitReview, contentWidth, diffRows, draftKey, dropDraft, dropDrafts, newDraftId,
+  REVIEW_HEAD_QUERY, canSubmitReview, commentCounts, contentWidth, diffRows, draftKey, dropDraft, dropDrafts, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
   rangePosition, relativeTime, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
@@ -459,6 +459,7 @@ export function renderReviewTab(view, _cx) {
       .when(!r.tree.hidden, (el) => el.child(renderTree(r.tree, r.files, {
         idPrefix: "gh-prs-review",
         onFile: (i, cx) => showFile(r, i, cx),
+        counts: commentCounts(r.files, r.head.threads, r.drafts),
       })))
       .child(renderDiffList({
         id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),

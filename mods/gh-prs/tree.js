@@ -6,7 +6,7 @@ import { fileTree, visibleTreeRows } from "./model.js";
 const TREE_WIDTH = 260;
 const INDENT = 14;
 
-function treeRow(state, { node, depth }, { idPrefix, onFile }) {
+function treeRow(state, { node, depth }, { idPrefix, onFile, counts }) {
   const t = theme();
   const row = h_flex().id(`${idPrefix}-tree-${node.key}`).h(26).pl(8 + depth * INDENT).pr(10).gap(6).items_center()
     .cursor_pointer().hover((s) => s.bg(t.hover));
@@ -21,23 +21,25 @@ function treeRow(state, { node, depth }, { idPrefix, onFile }) {
       .child(svg(`mods/gh-prs/${open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(node.name));
   }
+  const n = counts?.[node.index] ?? 0;
   return row
     .on_click((_e, cx) => onFile(node.index, cx))
     .child(div().flex_none().w(12))
     .child(div().flex_1().min_w(0).truncate().child(node.name))
-    .when(node.additions > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`+${node.additions}`)))
-    .when(node.deletions > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`−${node.deletions}`)));
+    .when(n > 0, (el) => el.child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
+      .child(svg("mods/gh-prs/comment.svg").size(12))
+      .child(div().child(String(n)))));
 }
 
 // diff の左に置く変更ファイルのツリー。state は { collapsed: 閉じたディレクトリの key, hidden: ツリーを隠すか }。
-// onFile(index, cx) はファイルの行のクリック（index は files での位置）
-export function renderTree(state, files, { idPrefix, onFile }) {
+// onFile(index, cx) はファイルの行のクリック（index は files での位置）。counts は files ごとのコメント数（省略すると出さない）
+export function renderTree(state, files, { idPrefix, onFile, counts }) {
   const t = theme();
   const rows = visibleTreeRows(fileTree(files), state.collapsed);
   return v_flex().id(`${idPrefix}-tree`).flex_none().w(TREE_WIDTH).h_full().overflow_y_scrollbar().py(6)
     .border_r_1().border_color(t.border)
     .font_family(String(settings().font_family)).text_size(12)
-    .children(rows.map((r) => treeRow(state, r, { idPrefix, onFile })));
+    .children(rows.map((r) => treeRow(state, r, { idPrefix, onFile, counts })));
 }
 
 // ツリー全体を隠す・出すアイコン

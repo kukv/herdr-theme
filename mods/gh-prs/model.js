@@ -935,7 +935,7 @@ export function fileTree(files) {
       }
       dir = next;
     }
-    dir.children.push({ kind: "file", key: f.path, name: parts.at(-1), index, additions: f.additions, deletions: f.deletions });
+    dir.children.push({ kind: "file", key: f.path, name: parts.at(-1), index });
   });
   const order = (a, b) =>
     a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;

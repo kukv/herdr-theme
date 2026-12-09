@@ -78,7 +78,7 @@ function repoChip(view, mod) {
     .when(repo !== null, (el) => el.bg(t.raised))
     .on_click((_e, cx) => {
       if (view.menuOpen) closeRepoMenu(view);
-      else if (view.state.lists !== null) view.menuOpen = true;
+      else if (view.state.phase === "ready" && view.state.lists !== null) view.menuOpen = true;
       cx.notify();
     })
     .child(div().text_color(t.muted).child("Repository"))
@@ -124,6 +124,8 @@ export function repoPopover(view, mod) {
   const lists = view.state.lists;
   const counts = repoCounts(lists);
   const options = matchRepos(repoOptions(lists), view.repoSearch.value());
+  // max_h では縦にスクロールしないので、項目が収まらないときだけ高さを決める (項目 30 + 上下の余白 4)
+  const tall = (options.length + 1) * 30 + 8 > 320;
   return v_flex().id(`${mod}-repo-menu`).absolute().top(122).left(14).w(250)
     .bg(t.popover).border_1().border_color(t.input).rounded(9).shadow_lg().overflow_hidden()
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -131,7 +133,7 @@ export function repoPopover(view, mod) {
     .child(div().p(8).border_b_1().border_color(t.input)
       .child(Input.new(view.repoSearch).h(28).px(8).rounded(6).border_1().border_color(t.input)
         .text_size(12)))
-    .child(v_flex().id(`${mod}-repo-options`).max_h(320).overflow_y_scrollbar().p(4)
+    .child(v_flex().id(`${mod}-repo-options`).when(tall, (el) => el.h(320)).overflow_y_scrollbar().p(4)
       .child(menuItem(view, mod, "All repositories", null, ""))
       .children(options.map((o) => menuItem(view, mod, o, o, String(counts[o])))));
 }

@@ -407,12 +407,13 @@ export function groupCommitsByDate(commits) {
 
 // 強制マージで飛ばす条件の警告文。飛ばすものがなければ null。
 // コンフリクトは --admin でも飛ばせないので入れない
-export function mergeBlockers(status, failedCount) {
+export function mergeBlockers(status, failedCount, mergeStateStatus = null) {
   const parts = [];
   if (status.checks === "failing") parts.push(failedCount === 1 ? "failing check" : "failing checks");
   if (status.checks === "pending") parts.push("pending checks");
   if (status.review === "review_required") parts.push("missing review");
   if (status.review === "changes_requested") parts.push("requested changes");
+  if (mergeStateStatus === "BEHIND") parts.push("out-of-date branch");
   if (parts.length === 0) return null;
   return `The ${parts.join(" and the ")} will be skipped.`;
 }

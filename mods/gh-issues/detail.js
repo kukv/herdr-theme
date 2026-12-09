@@ -227,7 +227,8 @@ function meta(view) {
       h_flex().id(`gh-issues-linked-${i}`).min_w(0).gap(6).items_center().cursor_pointer()
         .hover((s) => s.opacity(0.85))
         .on_click(act(view, (_e, cx) => openUrl(view, cx, p.url)))
-        .child(svg("mods/gh-issues/pr.svg").flex_none().size(13).text_color(t.ansi2))
+        .child(svg("mods/gh-issues/pr.svg").flex_none().size(13)
+          .text_color({ MERGED: t.ansi5, CLOSED: t.ansi1 }[p.state] ?? t.ansi2))
         .child(div().min_w(0).truncate()
           .child(`${p.repo === issue.repo ? "" : p.repo}#${p.number} ${p.title}`))));
   return v_flex().gap(10).text_size(12.5)

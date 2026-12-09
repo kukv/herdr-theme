@@ -562,6 +562,21 @@ test("mergeBlockers: the sentence for the force-merge warning", () => {
   assert.equal(mergeBlockers({ checks: "passing", review: "none", conflicts: "unknown" }, 0), null);
 });
 
+test("mergeBlockers: an out-of-date branch (BEHIND) is part of the sentence", () => {
+  assert.equal(
+    mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0, "BEHIND"),
+    "The out-of-date branch will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "review_required", conflicts: "clean" }, 1, "BEHIND"),
+    "The failing check and the missing review and the out-of-date branch will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0, "BLOCKED"),
+    null,
+  );
+});
+
 test("mergeBlocked: requirements unmet for BLOCKED, BEHIND and DIRTY only", () => {
   for (const s of ["BLOCKED", "BEHIND", "DIRTY"]) assert.equal(mergeBlocked(s), true, s);
   for (const s of ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "DRAFT", null]) assert.equal(mergeBlocked(s), false, String(s));

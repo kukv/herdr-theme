@@ -135,7 +135,7 @@ function mergeBox(view) {
   const conflicting = pr.status.conflicts === "conflicting";
   const forcing = pr.canAdmin && d.admin;
   const warning = forcing
-    ? mergeBlockers(pr.status, pr.checks.filter((c) => c.state === "failure").length) : null;
+    ? mergeBlockers(pr.status, pr.checks.filter((c) => c.state === "failure").length, pr.mergeStateStatus) : null;
   const merge = (_e, cx) => {
     if (conflicting || (blocked && !forcing)) return;
     if (d.confirm !== "merge") return askConfirm(view, cx, "merge");

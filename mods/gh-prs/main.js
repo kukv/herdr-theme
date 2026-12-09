@@ -12,7 +12,9 @@ import { closeRepoMenu } from "./ui.js";
 import { closeDetail, openDetail, renderDetail } from "./detail.js";
 
 const COUNT_INTERVAL = 300000;
+const RETRY_DELAY = 30000;
 const LIST_INTERVAL = 300000;
+const LABEL_INTERVAL = 60000;
 
 export default class GhPrs extends View {
   init(_props, cx) {
@@ -41,6 +43,10 @@ export default class GhPrs extends View {
     cx.timer.every(LIST_INTERVAL, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
     });
+    // 「Updated …」の表示を進める
+    cx.timer.every(LABEL_INTERVAL, (cx) => {
+      if (window()?.visible !== false) cx.notify();
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -52,19 +58,19 @@ export default class GhPrs extends View {
     });
   }
 
-  // Review requested の件数だけを取り、shared でボタンに渡す。失敗したときは null にしてバッジを消す
-  fetchCount(cx) {
+  // Review requested の件数だけを取り、shared でボタンに渡す。gh が失敗を返したときは null にしてバッジを消す。
+  // 例外 (再読み込みでの中断など) のときは何も書かない。失敗したら 30 秒後に 1 度だけ取り直す
+  fetchCount(cx, retry = true) {
     if (window()?.visible === false) return;
-    cx.spawn(async (_cx) => {
-      let n = null;
+    cx.spawn(async (cx) => {
+      let ok = false;
       try {
         const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me") });
         const count = r.data?.search?.issueCount;
-        if (r.state === "ok" && typeof count === "number") n = count;
-      } catch {
-        // 取れなかったときはバッジを消す
-      }
-      setShared("gh-prs.reviewCount", n);
+        ok = r.state === "ok" && typeof count === "number";
+        setShared("gh-prs.reviewCount", ok ? count : null);
+      } catch {}
+      if (!ok && retry && !checking()) cx.timer.after(RETRY_DELAY, (cx) => this.fetchCount(cx, false));
     });
   }
 
@@ -78,12 +84,14 @@ export default class GhPrs extends View {
       const s = this.state;
       try {
         let r;
+        let thrown = false;
         try {
           r = await fetchLists(this.gh, {
             query: LIST_QUERY, tabs: PR_TABS, toQuery: searchQuery, parsePage: parseSearchPage,
           });
         } catch (e) {
           r = { state: "error", message: String(e?.message ?? e) };
+          thrown = true;
         }
         if (r.state === "ok") {
           s.lists = r.lists;
@@ -96,7 +104,7 @@ export default class GhPrs extends View {
           s.message = r.message ?? "";
           s.searched = r.searched ?? [];
           closeRepoMenu(this);
-          setShared("gh-prs.reviewCount", null);
+          if (!thrown) setShared("gh-prs.reviewCount", null);
         }
       } finally {
         this.loading = false;

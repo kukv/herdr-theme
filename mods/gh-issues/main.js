@@ -12,6 +12,7 @@ import { closeRepoMenu } from "./ui.js";
 import { closeDetail, openDetail, renderDetail } from "./detail.js";
 
 const LIST_INTERVAL = 300000;
+const LABEL_INTERVAL = 60000;
 
 export default class GhIssues extends View {
   init(_props, cx) {
@@ -34,6 +35,10 @@ export default class GhIssues extends View {
     this.refresh(cx);
     cx.timer.every(LIST_INTERVAL, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
+    });
+    // 「Updated …」の表示を進める
+    cx.timer.every(LABEL_INTERVAL, (cx) => {
+      if (window()?.visible !== false) cx.notify();
     });
     cx.spawn(async (cx) => {
       for (;;) {

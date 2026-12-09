@@ -1,0 +1,55 @@
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { exec, settings, theme } from "herdr";
+import { DIFF_ALPHA, tintBg } from "./model.js";
+
+// コメントを付けられる行（hunk 見出しと note は付けられない）
+const COMMENTABLE = new Set(["add", "del", "context"]);
+
+function numberCell(n, t) {
+  return div().flex_none().w(48).px(8).text_right().text_color(t.muted).child(n === null ? "" : String(n));
+}
+
+function lineRow(id, l, i, onLineClick) {
+  const t = theme();
+  const row = h_flex().items_start().min_w_full();
+  if (l.kind === "hunk" || l.kind === "note") {
+    return row.when(l.kind === "hunk", (el) => el.bg(t.raised))
+      .child(numberCell(null, t)).child(numberCell(null, t)).child(div().flex_none().w(16))
+      .child(div().pr(12).whitespace_nowrap().text_color(l.kind === "hunk" ? t.accent : t.muted).child(l.text));
+  }
+  const sign = { add: t.ansi2, del: t.ansi1 }[l.kind] ?? t.muted;
+  const body = l.text.slice(1);
+  return row
+    .when(l.kind === "add", (el) => el.bg(tintBg(t.ansi2, DIFF_ALPHA)))
+    .when(l.kind === "del", (el) => el.bg(tintBg(t.ansi1, DIFF_ALPHA)))
+    .when(onLineClick !== undefined && COMMENTABLE.has(l.kind), (el) => el.id(`${id}-line-${i}`).cursor_pointer()
+      .on_click((_e, cx) => onLineClick(l, i, cx)))
+    .child(numberCell(l.oldLine, t))
+    .child(numberCell(l.newLine, t))
+    .child(div().flex_none().w(16).text_color(sign).child(l.text.slice(0, 1) || " "))
+    .child(div().pr(12).whitespace_nowrap().text_color(t.foreground).child(body === "" ? " " : body));
+}
+
+// diff 1 ファイル分。行は [旧番号][新番号][記号][本文]。長い行は横にスクロールする。
+// rowExtra は行の直後に差し込む要素（レビューの入力欄など）、onLineClick はコメントできる行のクリック
+export function renderPatch({ id, lines, hidden, moreUrl, rowExtra, onLineClick }) {
+  const t = theme();
+  if (lines.length === 0) {
+    return div().px(12).py(8).text_size(12).text_color(t.muted).child("No diff to show (binary or too large).");
+  }
+  const rows = [];
+  lines.forEach((l, i) => {
+    rows.push(lineRow(id, l, i, onLineClick));
+    const extra = rowExtra?.(l, i) ?? null;
+    if (extra !== null) rows.push(extra);
+  });
+  return v_flex()
+    .child(h_flex().id(id).items_start().overflow_x_scrollbar().bg(t.background)
+      .font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
+      .child(v_flex().flex_none().min_w_full().children(rows)))
+    .when(hidden > 0, (el) => el.child(div().px(12).py(8).text_size(12)
+      .child(div().id(`${id}-more`).text_color(t.accent).cursor_pointer()
+        .on_click(() => exec("open", [moreUrl]).catch(() => {}))
+        .child(`${hidden} more lines — view on GitHub ↗`))));
+}

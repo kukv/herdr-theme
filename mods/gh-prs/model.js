@@ -579,13 +579,29 @@ export function parseCommitFiles(stdout) {
   };
 }
 
-// diff の行に種類を付ける
-export function patchLines(patch) {
+// diff の追加行・削除行の背景の濃さ（tintBg の alpha）
+export const DIFF_ALPHA = 0.35;
+
+// diff の行に種類と旧・新の行番号を付ける。番号は hunk 見出しから数える。
+// "\ No newline at end of file" は note（番号なし）
+export function numberedPatchLines(patch) {
   if (!patch) return [];
-  return patch.split("\n").map((text) => ({
-    kind: text.startsWith("@@") ? "hunk" : text.startsWith("+") ? "add" : text.startsWith("-") ? "del" : "context",
-    text,
-  }));
+  let oldLine = 0;
+  let newLine = 0;
+  return patch.split("\n").map((text) => {
+    if (text.startsWith("@@")) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      return { kind: "hunk", text, oldLine: null, newLine: null };
+    }
+    if (text.startsWith("\\")) return { kind: "note", text, oldLine: null, newLine: null };
+    if (text.startsWith("+")) return { kind: "add", text, oldLine: null, newLine: newLine++ };
+    if (text.startsWith("-")) return { kind: "del", text, oldLine: oldLine++, newLine: null };
+    return { kind: "context", text, oldLine: oldLine++, newLine: newLine++ };
+  });
 }
 
 // 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
@@ -599,7 +615,7 @@ export function collapsedFiles(files, budget, maxPerFile) {
   const out = new Set();
   let total = 0;
   files.forEach((f, i) => {
-    total += Math.min(patchLines(f.patch).length, maxPerFile);
+    total += Math.min(numberedPatchLines(f.patch).length, maxPerFile);
     if (total > budget) out.add(i);
   });
   return out;

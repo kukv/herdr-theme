@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
-import { collapsedFiles, commitArgs, limitPatch, parseCommitFiles, patchLines, relativeTime, tintBg } from "./model.js";
+import { renderPatch } from "./diff.js";
+import { collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
 // 大きなコミットで描画が止まらないよう、1 ファイルの行数と、最初から開いておく行数の合計を抑える
@@ -67,29 +68,6 @@ function header(view) {
       .child(div().text_color(t.ansi1).child(`−${d.deletions}`)));
 }
 
-function patchView(view, f, i) {
-  const t = theme();
-  const { lines, hidden } = limitPatch(patchLines(f.patch), MAX_FILE_LINES);
-  if (lines.length === 0) {
-    return div().px(12).py(8).text_size(12).text_color(t.muted).child("No diff to show (binary or too large).");
-  }
-  const look = {
-    hunk: (el) => el.bg(t.raised).text_color(t.muted),
-    add: (el) => el.bg(tintBg(t.ansi2, 0.22)).text_color(t.foreground),
-    del: (el) => el.bg(tintBg(t.ansi1, 0.22)).text_color(t.foreground),
-    context: (el) => el.text_color(t.foreground),
-  };
-  return v_flex()
-    .child(h_flex().id(`gh-prs-patch-${i}`).items_start().overflow_x_scrollbar().bg(t.background)
-      .font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
-      .child(v_flex().flex_none().min_w_full()
-        .children(lines.map((l) => look[l.kind](div().px(12).whitespace_nowrap().child(l.text === "" ? " " : l.text))))))
-    .when(hidden > 0, (el) => el.child(div().px(12).py(8).text_size(12)
-      .child(div().id(`gh-prs-patch-more-${i}`).text_color(t.accent).cursor_pointer()
-        .on_click(() => exec("open", [view.commit.data.url]).catch(() => {}))
-        .child(`${hidden} more lines — view on GitHub ↗`))));
-}
-
 function fileCard(view, f, i) {
   const t = theme();
   const c = view.commit;
@@ -108,7 +86,11 @@ function fileCard(view, f, i) {
       .child(div().flex_none().text_size(11.5).text_color(t.muted).child(f.status))
       .child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${f.additions}`))
       .child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${f.deletions}`)))
-    .when(open, (el) => el.child(patchView(view, f, i)));
+    .when(open, (el) => el.child(renderPatch({
+      id: `gh-prs-patch-${i}`,
+      ...limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES),
+      moreUrl: c.data.url,
+    })));
 }
 
 // コミットの画面: 見出しと、変更ファイルごとの diff

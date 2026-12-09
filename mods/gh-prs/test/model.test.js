@@ -63,7 +63,8 @@ import {
   logErrorMessage,
   commitArgs,
   parseCommitFiles,
-  patchLines,
+  numberedPatchLines,
+  DIFF_ALPHA,
   commitTabProps,
   reviewTabProps,
   limitPatch,
@@ -1001,22 +1002,27 @@ test("parseCommitFiles: author falls back to the git name", () => {
   assert.deepEqual(c.files, []);
 });
 
-test("patchLines: kinds for hunk, added, removed and context lines", () => {
-  assert.deepEqual(patchLines("@@ -1,2 +1,2 @@ fn\n a\n-b\n+c\n\\ No newline at end of file"), [
-    { kind: "hunk", text: "@@ -1,2 +1,2 @@ fn" },
-    { kind: "context", text: " a" },
-    { kind: "del", text: "-b" },
-    { kind: "add", text: "+c" },
-    { kind: "context", text: "\\ No newline at end of file" },
+test("numberedPatchLines", () => {
+  const p = "@@ -10,3 +10,4 @@ fn\n a\n-b\n+c\n+d\n e\n@@ -40,1 +41,1 @@\n-x\n+y\n\\ No newline at end of file";
+  assert.deepEqual(numberedPatchLines(p).map((l) => [l.kind, l.oldLine, l.newLine]), [
+    ["hunk", null, null], ["context", 10, 10], ["del", 11, null], ["add", null, 11], ["add", null, 12],
+    ["context", 12, 13], ["hunk", null, null], ["del", 40, null], ["add", null, 41], ["note", null, null],
   ]);
-  assert.deepEqual(patchLines(null), []);
+  assert.deepEqual(numberedPatchLines(null), []);
+  assert.deepEqual(numberedPatchLines(""), []);
+  assert.deepEqual(numberedPatchLines("@@ -0,0 +1 @@\n+a").map((l) => l.newLine), [null, 1]);
 });
+
+test("numberedPatchLines: keeps the text of each line", () =>
+  assert.deepEqual(numberedPatchLines("@@ -1 +1 @@\n-a\n+b").map((l) => l.text), ["@@ -1 +1 @@", "-a", "+b"]));
+
+test("DIFF_ALPHA", () => assert.equal(DIFF_ALPHA, 0.35));
 
 test("commitTabProps: the props of the herdr tab that shows a commit", () =>
   assert.deepEqual(commitTabProps(W, "abc1234567"), { view: "commit", repo: W, sha: "abc1234567" }));
 
 test("limitPatch: keeps the first max lines and counts the rest", () => {
-  const lines = patchLines("@@ a\n+1\n+2\n+3");
+  const lines = numberedPatchLines("@@ -1 +1 @@\n+1\n+2\n+3");
   assert.deepEqual(limitPatch(lines, 2), { lines: lines.slice(0, 2), hidden: 2 });
   assert.deepEqual(limitPatch(lines, 10), { lines, hidden: 0 });
 });

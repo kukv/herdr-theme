@@ -254,7 +254,7 @@ function comments(view) {
         .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
       .child(markdown(`gh-issues-c-${i}`, c.body))
       .child(h_flex().child(button(`gh-issues-quote-${i}`, "Quote reply",
-        { kind: "ghost", h: 22, onClick: quoteReply(c) }))));
+        { kind: "ghost", h: 22, px: 0, onClick: quoteReply(c) }))));
   // タイムラインの出来事: 「↗ {user} linked #N · 1h」
   const event = (e) => h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
     .child(div().flex_none().w(20).flex().justify_center().child("↗"))

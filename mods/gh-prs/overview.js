@@ -239,7 +239,7 @@ function thread(view, th, now) {
             { kind: "primary", disabled: busy, onClick: act(view, sendReply) })))
         .child(h_flex().pl(28).child(button(`gh-prs-resolve-${th.id}`,
           d.busy === `resolve:${th.id}` ? "Resolving…" : "Resolve conversation",
-          { kind: "ghost", h: 24, disabled: busy, onClick: act(view, resolve) })))));
+          { kind: "ghost", h: 24, px: 0, disabled: busy, onClick: act(view, resolve) })))));
 }
 
 function threads(view, now) {
@@ -279,7 +279,7 @@ function conversation(view, now) {
     .child(heading("Conversation"))
     .children(d.pr.comments.map((c, i) => commentItem(`gh-prs-c-${i}`, c, now,
       h_flex().child(button(`gh-prs-quote-${i}`, "Quote reply",
-        { kind: "ghost", h: 22, onClick: quoteReply(c) })))));
+        { kind: "ghost", h: 22, px: 0, onClick: quoteReply(c) })))));
 }
 
 // Overview: 状態、説明、レビュアーとラベル、Merge、スレッド、会話
@@ -289,7 +289,7 @@ export function renderOverview(view, _cx) {
   return v_flex().gap(18)
     .child(statusBox(pr))
     .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
-    .child(people(pr))
+    .when(pr.reviewers.length > 0 || pr.labels.length > 0, (el) => el.child(people(pr)))
     .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)))
     .when(pr.threads.length > 0, (el) => el.child(threads(view, now)))
     .when(pr.comments.length > 0, (el) => el.child(conversation(view, now)));

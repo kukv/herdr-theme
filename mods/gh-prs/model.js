@@ -107,6 +107,9 @@ export function splitRepo(repo) {
   const i = repo.indexOf("/");
   return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
 }
+export function quote(text) {
+  return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+}
 // --- end shared ---
 
 export const PR_TABS = [
@@ -261,4 +264,43 @@ export function failedRunIds(checks) {
 
 export function tailLines(text, n) {
   return text.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
+}
+
+export function mergeArgs({ repo, number, method, admin }) {
+  if (!["squash", "merge", "rebase"].includes(method)) throw new Error(`invalid merge method: ${method}`);
+  const args = ["pr", "merge", String(number), "-R", repo, `--${method}`];
+  if (admin) args.push("--admin");
+  return args;
+}
+
+export function closeArgs({ repo, number, comment }) {
+  const args = ["pr", "close", String(number), "-R", repo];
+  if (comment && comment.trim() !== "") args.push("--comment", comment);
+  return args;
+}
+
+export function commentArgs({ repo, number, body }) {
+  return ["pr", "comment", String(number), "-R", repo, "--body", body];
+}
+
+export function replyThreadMutation(threadId, body) {
+  return {
+    query: `mutation($threadId:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{id}}}`,
+    vars: { threadId, body },
+  };
+}
+
+export function resolveThreadMutation(threadId) {
+  return {
+    query: `mutation($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{id isResolved}}}`,
+    vars: { threadId },
+  };
+}
+
+export function rerunFailedArgs({ repo, runId }) {
+  return ["run", "rerun", String(runId), "--failed", "-R", repo];
+}
+
+export function jobLogArgs({ repo, jobId }) {
+  return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`];
 }

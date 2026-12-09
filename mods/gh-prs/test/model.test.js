@@ -26,6 +26,14 @@ import {
   parsePrDetail,
   failedRunIds,
   tailLines,
+  mergeArgs,
+  closeArgs,
+  commentArgs,
+  replyThreadMutation,
+  resolveThreadMutation,
+  rerunFailedArgs,
+  jobLogArgs,
+  quote,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -381,4 +389,64 @@ test("failedRunIds", () => {
 test("tailLines", () => {
   assert.equal(tailLines("a\nb\nc\n", 2), "b\nc");
   assert.equal(tailLines("a\nb", 5), "a\nb");
+});
+
+const R = "example-org/widgets";
+
+test("mergeArgs", () => {
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "squash", admin: false }), [
+    "pr", "merge", "12", "-R", R, "--squash",
+  ]);
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "rebase", admin: true }), [
+    "pr", "merge", "12", "-R", R, "--rebase", "--admin",
+  ]);
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "merge" }), [
+    "pr", "merge", "12", "-R", R, "--merge",
+  ]);
+  assert.throws(() => mergeArgs({ repo: R, number: 12, method: "force" }), Error);
+});
+
+test("closeArgs", () => {
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: "" }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: "  \n " }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12 }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: " bye " }), [
+    "pr", "close", "12", "-R", R, "--comment", " bye ",
+  ]);
+});
+
+test("commentArgs passes a dash-leading body as its own element after --body", () => {
+  assert.deepEqual(commentArgs({ repo: R, number: 12, body: "hi" }), [
+    "pr", "comment", "12", "-R", R, "--body", "hi",
+  ]);
+  const a = commentArgs({ repo: R, number: 12, body: "--admin -x" });
+  assert.equal(a[a.length - 2], "--body");
+  assert.equal(a[a.length - 1], "--admin -x");
+});
+
+test("replyThreadMutation", () => {
+  const m = replyThreadMutation("T_1", "-- hi \"q\"");
+  assert.deepEqual(m.vars, { threadId: "T_1", body: "-- hi \"q\"" });
+  assert.ok(m.query.includes("addPullRequestReviewThreadReply"));
+  assert.ok(m.query.includes("$threadId"));
+  assert.ok(!m.query.includes("hi"));
+});
+
+test("resolveThreadMutation", () => {
+  const m = resolveThreadMutation("T_1");
+  assert.deepEqual(m.vars, { threadId: "T_1" });
+  assert.ok(m.query.includes("resolveReviewThread"));
+  assert.ok(m.query.includes("$threadId"));
+});
+
+test("rerunFailedArgs / jobLogArgs", () => {
+  assert.deepEqual(rerunFailedArgs({ repo: R, runId: 987 }), ["run", "rerun", "987", "--failed", "-R", R]);
+  assert.deepEqual(jobLogArgs({ repo: R, jobId: 555 }), [
+    "api", "repos/example-org/widgets/actions/jobs/555/logs",
+  ]);
+});
+
+test("quote", () => {
+  assert.equal(quote("a\nb"), "> a\n> b\n\n");
+  assert.equal(quote("a\n"), "> a\n\n");
 });

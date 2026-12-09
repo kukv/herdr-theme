@@ -92,6 +92,8 @@ import {
   estimateTextHeight,
   contentWidth,
   scrollStepsForTop,
+  commentCounts,
+  topFileIndex,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1381,7 +1383,7 @@ test("diffRows: outdated drafts and threads without a line go first in their fil
 
 test("diffRows: comment rows are tall enough for their text", () => {
   const long = "a".repeat(200);
-  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: true, comments: [
+  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: false, comments: [
     { author: "u", body: long, createdAt: "" }, { author: "v", body: "ok", createdAt: "" },
   ] }];
   const drafts = [{ id: "d", path: "a.js", line: 1, side: "RIGHT", body: long }];
@@ -1389,8 +1391,11 @@ test("diffRows: comment rows are tall enough for their text", () => {
   // 本文の幅は 624 - 24 = 600px。200 文字 × 8px = 1600px は 3 行、予備を足して 4 行
   const body = estimateTextHeight(long, 600);
   assert.equal(body, 76);
-  // スレッド: 上下の余白 16 + 枠 2 + 印の行 18 + 間 8 + 各コメント（見出し 18 + 間 2 + 本文）+ コメントの間 8
-  assert.equal(rows.find((r) => r.key === "t:T").height, 16 + 2 + 18 + 8 + (18 + 2 + body) + 8 + (18 + 2 + 19));
+  // スレッド: 上下の余白 16 + 枠 2 + 各コメント（見出し 18 + 間 2 + 本文）+ コメントの間 8
+  assert.equal(rows.find((r) => r.key === "t:T").height, 16 + 2 + (18 + 2 + body) + 8 + (18 + 2 + 19));
+  // 行のないスレッドは印の行 18 + 間 8 を足す
+  const gone = [{ id: "G", path: "a.js", line: null, side: "RIGHT", resolved: false, comments: [{ author: "v", body: "ok", createdAt: "" }] }];
+  assert.equal(rowsOf({ threads: gone, width: 624 }).find((r) => r.key === "t:G").height, 16 + 2 + 18 + 8 + (18 + 2 + 19));
   // 書き溜め: 上下の余白 16 + 枠 2 + 見出し 18 + 間 4 + 本文
   assert.equal(rows.find((r) => r.key === "d:d").height, 16 + 2 + 18 + 4 + body);
 });
@@ -1420,4 +1425,42 @@ test("scrollStepsForTop: the rows to reveal, frame by frame, so that the target 
   assert.deepEqual(scrollStepsForTop([500, 40, 300, 50], 1, 0, 200), [2, 1]);
   // 1 回で上端から 18px 以内に来るなら 1 回（下端 594、揃えたい位置 600）
   assert.deepEqual(scrollStepsForTop([500, 40, 18, 18, 18, 300], 1, 0, 100), [4]);
+});
+
+test("diffRows: resolved threads are not shown", () => {
+  const c = [{ author: "u", body: "x", createdAt: "" }];
+  const threads = [
+    { id: "R", path: "a.js", line: 2, side: "RIGHT", resolved: true, comments: c },
+    { id: "U", path: "a.js", line: 2, side: "RIGHT", resolved: false, comments: c },
+    { id: "RG", path: "c.js", line: null, side: "RIGHT", resolved: true, comments: c },
+  ];
+  assert.deepEqual(rowsOf({ threads }).filter((r) => r.kind === "thread").map((r) => r.key), ["t:U"]);
+});
+
+test("commentCounts: unresolved thread comments plus drafts, per file", () => {
+  const files = [{ path: "a.js" }, { path: "b.js" }];
+  const threads = [
+    { path: "a.js", resolved: false, comments: [{}, {}] },
+    { path: "a.js", resolved: true, comments: [{}] },
+    { path: "gone.js", resolved: false, comments: [{}] },
+  ];
+  const drafts = [{ path: "b.js" }, { path: "a.js" }];
+  assert.deepEqual(commentCounts(files, threads, drafts), [3, 1]);
+  assert.deepEqual(commentCounts(files, [], []), [0, 0]);
+});
+
+test("topFileIndex: the file whose section holds the offset", () => {
+  const rows = [
+    { kind: "file", file: 0, height: 40 }, { kind: "line", height: 18 },
+    { kind: "gap", height: 10 }, { kind: "file", file: 1, height: 40 },
+  ];
+  assert.equal(topFileIndex([], 0), null);
+  assert.equal(topFileIndex(rows, 0), 0);
+  assert.equal(topFileIndex(rows, 57), 0);
+  // gap は直前のファイル、次の見出しの行の始まりから次のファイル
+  assert.equal(topFileIndex(rows, 60), 0);
+  assert.equal(topFileIndex(rows, 68), 1);
+  // 閉じたファイル（見出しだけ）でもそのファイル、末尾より先は最後のファイル
+  assert.equal(topFileIndex(rows, 100), 1);
+  assert.equal(topFileIndex(rows, 500), 1);
 });

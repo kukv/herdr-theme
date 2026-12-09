@@ -819,7 +819,7 @@ export function contentWidth(patches, viewWidth) {
 // 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、Resolved / outdated の印の行 18 と間 8、
 // 各コメントは見出し 18、間 2、本文。コメントの間は 8
 function threadHeight(th, width) {
-  const mark = th.resolved || th.line == null ? 18 + 8 : 0;
+  const mark = th.line == null ? 18 + 8 : 0;
   const comments = th.comments.reduce((sum, c) => sum + 18 + 2 + estimateTextHeight(c.body, width - COMMENT_PAD), 0);
   return 16 + 2 + mark + comments + 8 * Math.max(0, th.comments.length - 1);
 }
@@ -841,7 +841,8 @@ export function diffRows({ files, patches, collapsed, drafts, outdated, threads,
     const open = !collapsed.has(i);
     rows.push({ key: `f:${i}`, kind: "file", height: 40, file: i, open });
     if (!open) return;
-    const fileThreads = threads.filter((th) => th.path === f.path);
+    // Resolved のスレッドは diff に出さない
+    const fileThreads = threads.filter((th) => th.path === f.path && !th.resolved);
     const fileDrafts = drafts.filter((d) => d.path === f.path);
     for (const th of fileThreads) if (th.line == null) rows.push(thread(th));
     for (const d of fileDrafts) if (outdated.has(d.id)) rows.push(draft(d, true));
@@ -860,6 +861,28 @@ export function diffRows({ files, patches, collapsed, drafts, outdated, threads,
     });
   });
   return rows;
+}
+
+// ファイルごとのコメント数（ツリーに出す）: 未解決スレッドのコメント数と書き溜めの数の和。files と同じ並び
+export function commentCounts(files, threads, drafts) {
+  return files.map((f) => {
+    const posted = threads.filter((th) => th.path === f.path && !th.resolved)
+      .reduce((sum, th) => sum + th.comments.length, 0);
+    return posted + drafts.filter((d) => d.path === f.path).length;
+  });
+}
+
+// 仮想リストの上端（offset）にあるファイルの番号（固定の見出しに出す）。上端の行より前にある最後の見出しのファイル。
+// ファイルの間の gap は直前のファイルに数える。行がなければ null
+export function topFileIndex(rows, offset) {
+  let file = null;
+  let top = 0;
+  for (const row of rows) {
+    if (top > offset) break;
+    if (row.kind === "file") file = row.file;
+    top += row.height;
+  }
+  return file;
 }
 
 // 1 回のスクロールで、目的の行が上端からこれだけ下に残るなら 1 回で済ませる（diff の 1 行分）

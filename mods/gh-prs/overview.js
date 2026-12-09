@@ -141,13 +141,13 @@ function mergeBox(view) {
     if (d.confirm !== "merge") return askConfirm(view, cx, "merge");
     runOp(view, cx, "merge", () => view.gh.run(
       mergeArgs({ repo: d.repo, number: d.number, method: d.method, admin: pr.canAdmin && d.admin })),
-    (cx) => view.refresh(cx));
+    (cx) => view.refresh(cx), "merge");
   };
   const close = (_e, cx) => {
     if (d.confirm !== "close") return askConfirm(view, cx, "close");
     const comment = view.closeBox.value();
     runOp(view, cx, "close", () => view.gh.run(closeArgs({ repo: d.repo, number: d.number, comment })),
-      (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); });
+      (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); }, "close");
   };
   const mergeLabel = d.busy === "merge" ? "Merging…"
     : d.confirm === "merge" ? "Confirm merge" : MERGE_LABELS[d.method];

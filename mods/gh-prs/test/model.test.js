@@ -58,6 +58,7 @@ import {
   worktreePlan,
   fetchErrorLine,
   prTimeline,
+  opSettled,
   autoExpandJobs,
   logErrorMessage,
   commitArgs,
@@ -1052,4 +1053,13 @@ test("searchQuery adds exclusions", () => {
 test("rowBadge uses review state on created", () => {
   assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "created"), { text: "Approved", tone: "ok" });
   assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "review"), { text: "by x", tone: "mute" });
+});
+
+test("opSettled", () => {
+  assert.equal(opSettled("merge", "MERGED"), true);
+  assert.equal(opSettled("merge", "OPEN"), false);
+  assert.equal(opSettled("merge", "CLOSED"), false);
+  assert.equal(opSettled("close", "CLOSED"), true);
+  assert.equal(opSettled("close", "MERGED"), true);
+  assert.equal(opSettled("close", "OPEN"), false);
 });

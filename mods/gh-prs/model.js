@@ -509,6 +509,14 @@ export function closeArgs({ repo, number, comment }) {
   return args;
 }
 
+// Merge / Close のあと、GitHub の状態が変わったか。Close はマージ済みでも終わりとみなす
+export const SETTLE_TRIES = 5;
+export const SETTLE_MS = 2000;
+export function opSettled(op, state) {
+  if (op === "merge") return state === "MERGED";
+  return state === "CLOSED" || state === "MERGED";
+}
+
 export function commentArgs({ repo, number, body }) {
   return ["pr", "comment", String(number), "-R", repo, "--body", body];
 }

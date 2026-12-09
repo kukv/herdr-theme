@@ -3,8 +3,8 @@ import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
   PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
-  groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
-  rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, opSettled, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
+  rerunFailedArgs, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button, countTag, panelHeader } from "./ui.js";
@@ -56,49 +56,58 @@ function syncReplies(view, pr) {
   }
 }
 
-// 詳細を取り直す。古い取得の結果は捨てる
+// 詳細を取り直す。古い取得の結果は捨てる。取り直しが終わると resolve する
 export function loadDetail(view, cx) {
   const d = view.state.detail;
-  if (!d) return;
+  if (!d) return Promise.resolve();
   const gen = ++d.gen;
   cx.notify();
-  cx.spawn(async (cx) => {
-    const { owner, name } = splitRepo(d.repo);
-    let r;
+  return new Promise((resolve) => cx.spawn(async (cx) => {
     try {
-      r = await view.gh.graphql(PR_DETAIL_QUERY, { owner, name, number: d.number });
-    } catch (e) {
-      r = { state: "error", message: String(e?.message ?? e) };
+      await fetchDetail(view, cx, d, gen);
+    } finally {
+      resolve();
     }
-    if (view.state.detail !== d || d.gen !== gen) return;
-    let pr = null;
-    if (r.state === "ok") {
-      try {
-        pr = parsePrDetail(r.data, d.repo);
-      } catch {
-        r = { state: "error", message: "Pull request not found." };
-      }
-    }
-    if (pr) {
-      // 初めて読めたときは、デザインどおり失敗したジョブのログを開いておく
-      if (!d.pr) for (const id of autoExpandJobs(pr.checks)) openLog(view, cx, id);
-      d.pr = pr;
-      d.phase = "ready";
-      d.opError = "";
-      if (!pr.mergeMethods.includes(d.method)) d.method = pr.mergeMethods[0] ?? null;
-      syncReplies(view, pr);
-    } else if (d.pr) {
-      d.opError = r.message || "Could not reload the pull request.";
-    } else {
-      d.phase = r.state;
-      d.message = r.message ?? "";
-    }
-    cx.notify();
-  });
+  }));
 }
 
-// 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す
-export function runOp(view, cx, key, task, onOk) {
+async function fetchDetail(view, cx, d, gen) {
+  const { owner, name } = splitRepo(d.repo);
+  let r;
+  try {
+    r = await view.gh.graphql(PR_DETAIL_QUERY, { owner, name, number: d.number });
+  } catch (e) {
+    r = { state: "error", message: String(e?.message ?? e) };
+  }
+  if (view.state.detail !== d || d.gen !== gen) return;
+  let pr = null;
+  if (r.state === "ok") {
+    try {
+      pr = parsePrDetail(r.data, d.repo);
+    } catch {
+      r = { state: "error", message: "Pull request not found." };
+    }
+  }
+  if (pr) {
+    // 初めて読めたときは、デザインどおり失敗したジョブのログを開いておく
+    if (!d.pr) for (const id of autoExpandJobs(pr.checks)) openLog(view, cx, id);
+    d.pr = pr;
+    d.phase = "ready";
+    d.opError = "";
+    if (!pr.mergeMethods.includes(d.method)) d.method = pr.mergeMethods[0] ?? null;
+    syncReplies(view, pr);
+  } else if (d.pr) {
+    d.opError = r.message || "Could not reload the pull request.";
+  } else {
+    d.phase = r.state;
+    d.message = r.message ?? "";
+  }
+  cx.notify();
+}
+
+// 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す。
+// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling" のまま
+export function runOp(view, cx, key, task, onOk, settle) {
   const d = view.state.detail;
   if (!d || d.busy) return;
   d.busy = key;
@@ -113,6 +122,13 @@ export function runOp(view, cx, key, task, onOk) {
       r = { state: "error", message: String(e?.message ?? e) };
     }
     if (view.state.detail !== d) return;
+    if (r.state === "ok" && settle) {
+      d.busy = "settling";
+      if (onOk) onOk(cx);
+      cx.notify();
+      await settleDetail(view, cx, d, settle);
+      return;
+    }
     d.busy = null;
     if (r.state === "ok") {
       if (onOk) onOk(cx);
@@ -122,6 +138,25 @@ export function runOp(view, cx, key, task, onOk) {
     }
     cx.notify();
   });
+}
+
+// 直後の GraphQL は古い状態を返すことがあるので、変わるまで SETTLE_MS おきに最大 SETTLE_TRIES 回取り直す
+async function settleDetail(view, cx, d, settle) {
+  for (let i = 0; i < SETTLE_TRIES; i++) {
+    if (i > 0) await cx.sleep(SETTLE_MS);
+    if (view.state.detail !== d) return;
+    await loadDetail(view, cx);
+    if (view.state.detail !== d) return;
+    if (opSettled(settle, d.pr.state)) {
+      d.busy = null;
+      cx.notify();
+      return;
+    }
+  }
+  d.busy = null;
+  d.opError = "GitHub has not updated yet. Reload to check.";
+  view.refresh(cx);
+  cx.notify();
 }
 
 // このマシンのスペースと、そのフォルダにある clone を集める。git は読むだけ。失敗したフォルダは飛ばす

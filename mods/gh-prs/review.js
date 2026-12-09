@@ -204,14 +204,19 @@ function clickLine(view, file, i, shift, cx) {
   openCompose(view, { path: f.path, ...reviewPosition(lines[i]) }, null, cx, file, i);
 }
 
+// ファイルの diff を開閉する（見出しの行と固定の見出しのクリック）
+function toggleFile(r, file, cx) {
+  if (r.collapsed.has(file)) r.collapsed.delete(file);
+  else r.collapsed.add(file);
+  r.rows = null;
+  cx.notify();
+}
+
 // 仮想リストの行のクリック: 見出しは開閉、diff の行は入力欄、書き溜めはその編集
 function clickRow(view, row, shift, cx) {
   const r = view.review;
   if (row.kind === "file") {
-    if (row.open) r.collapsed.add(row.file);
-    else r.collapsed.delete(row.file);
-    r.rows = null;
-    cx.notify();
+    toggleFile(r, row.file, cx);
   } else if (row.kind === "line") {
     // 閉じた PR には送れないので、行のクリックで入力欄を開かない
     if (r.head.state === "OPEN" && reviewPosition(row.line)) clickLine(view, row.file, row.index, shift, cx);
@@ -459,6 +464,7 @@ export function renderReviewTab(view, _cx) {
         id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),
         width: Math.max(diffViewWidth(r.list), r.textWidth),
         onClick: (row, shift, cx) => clickRow(view, row, shift, cx),
+        onHeader: (file, cx) => toggleFile(r, file, cx),
         onResize: () => {
           r.rows = null;
         },

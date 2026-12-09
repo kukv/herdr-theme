@@ -95,12 +95,16 @@ function showFile(c, i, cx) {
   cx.notify();
 }
 
-function clickRow(c, row, cx) {
-  if (row.kind !== "file") return;
-  if (row.open) c.collapsed.add(row.file);
-  else c.collapsed.delete(row.file);
+// ファイルの diff を開閉する（見出しの行と固定の見出しのクリック）
+function toggleFile(c, file, cx) {
+  if (c.collapsed.has(file)) c.collapsed.delete(file);
+  else c.collapsed.add(file);
   c.rows = null;
   cx.notify();
+}
+
+function clickRow(c, row, cx) {
+  if (row.kind === "file") toggleFile(c, row.file, cx);
 }
 
 // コミットの画面: 見出しと、左にファイルのツリー、右に変更ファイルごとの diff
@@ -126,6 +130,7 @@ export function renderCommitTab(view, _cx) {
         id: "gh-prs-commit-diff", list: c.list, files: c.data.files, rows: commitRows(c),
         width: Math.max(diffViewWidth(c.list), c.textWidth),
         onClick: (row, _shift, cx) => clickRow(c, row, cx),
+        onHeader: (file, cx) => toggleFile(c, file, cx),
         onResize: () => {
           c.rows = null;
         },

@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { Scrollbar, h_flex, v_flex, v_virtual_list } from "gpui-base";
 import { settings, theme } from "herdr";
-import { DIFF_ALPHA, scrollStepsForTop, tintBg } from "./model.js";
+import { DIFF_ALPHA, scrollStepsForTop, tintBg, topFileIndex } from "./model.js";
 
 // 表示幅を測る前の最初のフレームで使う幅
 const DEFAULT_WIDTH = 800;
@@ -75,10 +75,10 @@ export function diffViewWidth(list) {
 // 変更ファイルの diff を 1 つの仮想リストで描く（コミットのタブとレビューのタブ）。
 // list は { viewWidth, shift, handle }（handle は VirtualListScrollHandle）で、表示幅と直前の押下の Shift をここに覚える。
 // rows は diffRows の行、width は diff の中身の幅（contentWidth）。長い行は diff 全体の 1 つの横スクロールで読む。
-// onClick(row, shift, cx) は行のクリック、onResize(cx) は表示幅が変わったとき。
+// onClick(row, shift, cx) は行のクリック、onHeader(file, cx) は上端に固定した見出しのクリック、onResize(cx) は表示幅が変わったとき。
 // noPatchText は diff のないファイルの文言、renderComment(row, width) は thread / draft の行の中身、
 // selected(row) / pointer(row) は行の選択中の色とクリックできる印
-export function renderDiffList({ id, list, files, rows, width, onClick, onResize, noPatchText, renderComment, selected, pointer }) {
+export function renderDiffList({ id, list, files, rows, width, onClick, onHeader, onResize, noPatchText, renderComment, selected, pointer }) {
   const t = theme();
   const view = diffViewWidth(list);
   const renderRow = (row) => {
@@ -95,6 +95,9 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
     return div().w(view).h(row.height).overflow_hidden().child(renderComment(row, view));
   };
   const listId = `${id}-rows`;
+  // 上端にあるファイルの見出しを、リストの上に重ねて固定する（横スクロールの外なので横に流れない）
+  const top = topFileIndex(rows, list.handle.offset().y);
+  const topRow = top === null ? null : rows.find((r) => r.key === `f:${top}`);
   return div().id(id).relative().flex_1().min_w(0).h_full().bg(t.background)
     .on_size_change((size, cx) => {
       const w = Math.floor(size.width / (Number(settings().zoom) || 1));
@@ -107,6 +110,11 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
     .on_mouse_down("left", (e) => {
       list.shift = e.modifiers.shift;
     })
+    // スクロールの位置を知らせるイベントはないので、ホイールとスクロールバーのドラッグで描き直して固定の見出しを合わせる
+    .on_scroll_wheel((_e, cx) => cx.notify())
+    .on_mouse_move((e, cx) => {
+      if (e.pressed_button === "left") cx.notify();
+    })
     .child(h_flex().id(`${id}-x`).size_full().overflow_x_scrollbar()
       .child(v_flex().relative().flex_none().w(width).h_full()
         .child(v_virtual_list(listId, rows.length, rows.map((r) => r.height), (i) => rows[i].key,
@@ -117,6 +125,9 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
             if (row) onClick(row, list.shift === true, cx);
           })
           .size_full())))
+    .when(topRow !== null, (el) => el.child(div().id(`${id}-sticky`).absolute().top(0).left(0).w(view)
+      .on_click((_e, cx) => onHeader(topRow.file, cx))
+      .child(fileRow(topRow, files[topRow.file], view))))
     // 縦のスクロールバーは横スクロールの外に置き、横に流しても見えるようにする。
     // リストの箱は中身の幅で広く、そこから表示の大きさを取ると画面の外に出るので、バーの箱から取る
     .child(Scrollbar.vertical(listId).viewport_from_layout().absolute().inset_0());
@@ -129,9 +140,10 @@ export function scrollToFile(list, rows, index, cx) {
   const i = rows.findIndex((r) => r.key === `f:${index}`);
   const [first, second] = scrollStepsForTop(rows.map((r) => r.height), i, h.offset().y, h.viewport_size().height);
   h.scroll_to_item(first, "top");
-  if (second === undefined) return;
+  // 動かしたあとの位置で固定の見出しを描き直す（scroll_to_item は次のレイアウトで効くため、少し待つ）
   cx.timer.after(STEP_MS, (cx) => {
-    h.scroll_to_item(second, "top");
+    if (second !== undefined) h.scroll_to_item(second, "top");
     cx.notify();
+    if (second !== undefined) cx.timer.after(STEP_MS, (cx) => cx.notify());
   });
 }

@@ -1061,6 +1061,15 @@ test("collapsedFiles: a file counts at most maxPerFile lines", () => {
   assert.deepEqual([...collapsedFiles(files, 4, 2)], []);
 });
 
+test("collapsedFiles: files in openPaths stay open past the budget", () => {
+  const files = [
+    { path: "a", patch: "@@\n+a\n+b\n+c" },
+    { path: "b", patch: "@@\n+a" },
+    { path: "c", patch: "@@\n+a" },
+  ];
+  assert.deepEqual([...collapsedFiles(files, 2, 100, new Set(["b"]))], [0, 2]);
+});
+
 test("excludeQualifiers", () => {
   assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
   assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");

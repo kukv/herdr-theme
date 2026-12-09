@@ -147,7 +147,7 @@ function mergeBox(view) {
     if (d.confirm !== "close") return askConfirm(view, cx, "close");
     const comment = view.closeBox.value();
     runOp(view, cx, "close", () => view.gh.run(closeArgs({ repo: d.repo, number: d.number, comment })),
-      (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); }, "close");
+      (cx) => { view.closeBox.set_value(""); view.refresh(cx); }, "close");
   };
   const mergeLabel = d.busy === "merge" || d.settling === "merge" ? "Merging…"
     : d.confirm === "merge" ? "Confirm merge" : MERGE_LABELS[d.method];
@@ -284,7 +284,7 @@ export function renderOverview(view, _cx) {
   const pr = view.state.detail.pr;
   const now = Date.now();
   return v_flex().gap(18)
-    .child(statusBox(pr))
+    .when(pr.state === "OPEN", (el) => el.child(statusBox(pr)))
     .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
     .when(pr.reviewers.length > 0 || pr.labels.length > 0, (el) => el.child(people(pr)))
     .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)))

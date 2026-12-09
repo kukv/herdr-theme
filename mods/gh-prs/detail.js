@@ -106,7 +106,8 @@ async function fetchDetail(view, cx, d, gen) {
 }
 
 // 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す。
-// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling"、settling は settle のまま
+// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling"、settling は settle のまま。
+// Close の入力欄は Closing… を見せるため、取り直しが終わるまで閉じない
 export function runOp(view, cx, key, task, onOk, settle) {
   const d = view.state.detail;
   if (!d || d.busy) return;
@@ -151,6 +152,7 @@ async function settleDetail(view, cx, d, settle) {
     if (opSettled(settle, d.pr.state)) {
       d.busy = null;
       d.settling = null;
+      d.closing = false;
       view.refresh(cx);
       cx.notify();
       return;
@@ -158,6 +160,7 @@ async function settleDetail(view, cx, d, settle) {
   }
   d.busy = null;
   d.settling = null;
+  d.closing = false;
   d.opError = "GitHub has not updated yet. Reload to check.";
   view.refresh(cx);
   cx.notify();

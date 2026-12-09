@@ -81,9 +81,10 @@ function loadReview(view, cx) {
     if (res.state === "ok") {
       r.head = res.head;
       r.files = res.files;
-      r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES);
+      const saved = savedDrafts(shared(draftKey(r.repo, r.number)));
+      r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES, new Set(saved.comments.map((d) => d.path)));
       if (!reviewEvents(res.head.viewerDidAuthor).includes(r.event)) r.event = "COMMENT";
-      useDrafts(r, savedDrafts(shared(draftKey(r.repo, r.number))));
+      useDrafts(r, saved);
       r.phase = "ready";
     } else {
       r.phase = res.state;
@@ -174,7 +175,7 @@ function notice(text, color) {
     .text_size(12).line_height("18px").text_color(color).child(text);
 }
 
-// 書き溜め 1 件。outdated のときは印と行を出し、編集はさせない（送信に含めないため）
+// 書き溜め 1 件。outdated のときは印と行を出し、編集はさせない（送信に含めないため）。OPEN でない PR でも編集はさせない（Delete は残す）
 function draftItem(view, d, outdated) {
   const t = theme();
   return v_flex().gap(4).px(12).py(8).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
@@ -185,7 +186,7 @@ function draftItem(view, d, outdated) {
         .child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated"))
         .child(div().font_family(String(settings().font_family)).child(`${d.path}:${d.line}`)))
       .child(div().flex_1())
-      .when(!outdated, (el) => el.child(button(`gh-prs-review-edit-${d.id}`, "Edit", {
+      .when(!outdated && view.review.head.state === "OPEN", (el) => el.child(button(`gh-prs-review-edit-${d.id}`, "Edit", {
         kind: "ghost", h: 22, px: 6, rounded: 5,
         onClick: (_e, cx) => openCompose(view, { path: d.path, line: d.line, side: d.side }, d, cx),
       })))

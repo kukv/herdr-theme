@@ -25,6 +25,7 @@ export default class GhPrs extends View {
       message: "", searched: [], detail: null, detailTab: "overview",
     };
     this.loading = false;
+    this.pending = false;
     this.menuOpen = false;
     this.updatedAt = null;
     if (checking()) return;
@@ -86,10 +87,14 @@ export default class GhPrs extends View {
     });
   }
 
-  // 一覧を取り直す。取得中に来た更新は無視する
+  // 一覧を取り直す。取得中に来た更新は、今の取得が終わってから 1 回だけ取り直す（古い結果で終わらないため）
   refresh(cx) {
-    if (this.loading) return;
+    if (this.loading) {
+      this.pending = true;
+      return;
+    }
     this.loading = true;
+    this.pending = false;
     if (this.state.phase !== "ready") this.state.phase = "loading";
     cx.notify();
     cx.spawn(async (cx) => {
@@ -121,6 +126,7 @@ export default class GhPrs extends View {
       } finally {
         this.loading = false;
         cx.notify();
+        if (this.pending) this.refresh(cx);
       }
     });
   }

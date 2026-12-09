@@ -737,13 +737,14 @@ export function limitPatch(lines, max) {
 }
 
 // 最初から閉じておくファイルの番号。上から数えた行数（1 ファイルは maxPerFile まで）が
-// budget を超えたファイルと、それより後のファイルは閉じる。大きなコミットで描画が止まらないようにするため
-export function collapsedFiles(files, budget, maxPerFile) {
+// budget を超えたファイルと、それより後のファイルは閉じる。大きなコミットで描画が止まらないようにするため。
+// openPaths のファイル（書き溜めがあるもの）は、閉じると書き溜めが見えないので開けておく
+export function collapsedFiles(files, budget, maxPerFile, openPaths = new Set()) {
   const out = new Set();
   let total = 0;
   files.forEach((f, i) => {
     total += Math.min(numberedPatchLines(f.patch).length, maxPerFile);
-    if (total > budget) out.add(i);
+    if (total > budget && !openPaths.has(f.path)) out.add(i);
   });
   return out;
 }

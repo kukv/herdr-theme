@@ -5,6 +5,7 @@ import {
   ghCandidates,
   classifyGhError,
   graphqlArgs,
+  fetchLists,
   parseCommand,
   relativeTime,
   findNode,
@@ -571,4 +572,62 @@ test("worktreePlan: fork PR on main does not goto main checkout", () => {
     kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "pr-12",
     fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:pr-12"],
   });
+});
+
+test("graphqlArgs skips null and undefined vars", () =>
+  assert.deepEqual(graphqlArgs("query{x}", { q: "is:pr", after: null, x: undefined }), [
+    "api", "graphql", "-f", "query=query{x}", "-f", "q=is:pr",
+  ]));
+
+// fetchLists 用の偽の gh。呼び出しを記録し、script が返す結果を返す
+function fakeGh(script) {
+  const calls = [];
+  return {
+    calls,
+    graphql: async (query, vars) => {
+      calls.push({ query, vars });
+      return script(vars, calls.length);
+    },
+  };
+}
+const fakePage = (count, n, next) => ({ count, rows: Array.from({ length: n }, (_, i) => ({ i })), next });
+const fakeOpts = (tabs) => ({
+  query: "Q", tabs, toQuery: (qualifier) => `is:x ${qualifier}`, parsePage: (data) => data,
+});
+
+test("fetchLists: pages until next is null and concatenates rows", async () => {
+  const pages = { first: fakePage(250, 100, "c1"), c1: fakePage(250, 100, "c2"), c2: fakePage(250, 50, null) };
+  const gh = fakeGh((vars) => ({ state: "ok", data: pages[vars.after ?? "first"] }));
+  const r = await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "author:@me" }]));
+  assert.equal(r.state, "ok");
+  assert.equal(r.lists.a.rows.length, 250);
+  assert.equal(r.lists.a.count, 250);
+  assert.equal(r.lists.a.truncated, false);
+  assert.equal(gh.calls[0].query, "Q");
+  assert.equal(gh.calls[0].vars.q, "is:x author:@me");
+  assert.deepEqual(gh.calls.map((c) => c.vars.after ?? null), [null, "c1", "c2"]);
+});
+
+test("fetchLists: first call sends no after arg", async () => {
+  const gh = fakeGh(() => ({ state: "ok", data: fakePage(1, 1, null) }));
+  await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "x" }]));
+  assert.equal(gh.calls[0].vars.after ?? null, null);
+  assert.deepEqual(graphqlArgs("Q", gh.calls[0].vars), ["api", "graphql", "-f", "query=Q", "-f", "q=is:x x"]);
+});
+
+test("fetchLists: stops after 5 pages and marks truncated", async () => {
+  const gh = fakeGh((_vars, n) => ({ state: "ok", data: fakePage(900, 100, `c${n}`) }));
+  const r = await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "x" }]));
+  assert.equal(gh.calls.length, 5);
+  assert.equal(r.lists.a.rows.length, 500);
+  assert.equal(r.lists.a.truncated, true);
+});
+
+test("fetchLists: a failing tab is returned as-is and stops", async () => {
+  const fail = { state: "not-logged-in", stdout: "", message: "auth needed" };
+  const gh = fakeGh((vars) => (vars.q.endsWith("second") ? fail : { state: "ok", data: fakePage(1, 1, null) }));
+  const tabs = [{ key: "a", qualifier: "first" }, { key: "b", qualifier: "second" }, { key: "c", qualifier: "third" }];
+  const r = await fetchLists(gh, fakeOpts(tabs));
+  assert.equal(r, fail);
+  assert.equal(gh.calls.length, 2);
 });

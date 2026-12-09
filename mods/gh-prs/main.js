@@ -2,10 +2,11 @@ import { View } from "gpui-kit";
 import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
 import {
-  COUNT_QUERY, PR_TABS, normalizeRepo, parseCommand, registerPanel, repoOptions, searchQuery,
+  COUNT_QUERY, LIST_QUERY, PR_TABS, fetchLists, normalizeRepo, parseCommand, parseSearchPage,
+  registerPanel, repoOptions, searchQuery,
 } from "./model.js";
 import { renderButton } from "./button.js";
-import { fetchLists, renderList } from "./list.js";
+import { renderList } from "./list.js";
 
 const COUNT_INTERVAL = 300000;
 const LIST_INTERVAL = 300000;
@@ -33,7 +34,10 @@ export default class GhPrs extends View {
     });
     cx.spawn(async (cx) => {
       for (;;) {
-        this.handleCommand(await nextCommand(), cx);
+        const c = await nextCommand();
+        try {
+          this.handleCommand(c, cx);
+        } catch {}
         cx.notify();
       }
     });
@@ -56,26 +60,31 @@ export default class GhPrs extends View {
     if (this.state.phase !== "ready") this.state.phase = "loading";
     cx.notify();
     cx.spawn(async (cx) => {
-      let r;
-      try {
-        r = await fetchLists(this.gh);
-      } catch (e) {
-        r = { state: "error", message: String(e?.message ?? e) };
-      }
       const s = this.state;
-      if (r.state === "ok") {
-        s.lists = r.lists;
-        s.repo = normalizeRepo(s.repo, repoOptions(r.lists));
-        s.phase = "ready";
-        setShared("gh-prs.reviewCount", r.lists.review.count);
-      } else {
-        s.phase = r.state;
-        s.message = r.message ?? "";
-        s.searched = r.searched ?? [];
-        this.menuOpen = false;
+      try {
+        let r;
+        try {
+          r = await fetchLists(this.gh, {
+            query: LIST_QUERY, tabs: PR_TABS, toQuery: searchQuery, parsePage: parseSearchPage,
+          });
+        } catch (e) {
+          r = { state: "error", message: String(e?.message ?? e) };
+        }
+        if (r.state === "ok") {
+          s.lists = r.lists;
+          s.repo = normalizeRepo(s.repo, repoOptions(r.lists));
+          s.phase = "ready";
+          setShared("gh-prs.reviewCount", r.lists.review.count);
+        } else {
+          s.phase = r.state;
+          s.message = r.message ?? "";
+          s.searched = r.searched ?? [];
+          this.menuOpen = false;
+        }
+      } finally {
+        this.loading = false;
+        cx.notify();
       }
-      this.loading = false;
-      cx.notify();
     });
   }
 

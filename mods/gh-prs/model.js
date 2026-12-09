@@ -18,6 +18,7 @@ export function classifyGhError(r) {
 export function graphqlArgs(query, vars) {
   const args = ["api", "graphql", "-f", `query=${query}`];
   for (const [k, v] of Object.entries(vars)) {
+    if (v === null || v === undefined) continue;
     args.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`);
   }
   return args;
@@ -82,6 +83,33 @@ export function mergePages(pages) {
   const rows = pages.flatMap((p) => p.rows);
   const count = pages.length ? pages[0].count : 0;
   return { count, rows, truncated: rows.length < count };
+}
+
+const MAX_PAGES = 5;
+
+// 1 タブ分をページ送りで取る。最大 5 ページ
+async function fetchTab(gh, { query, toQuery, parsePage }, qualifier) {
+  const pages = [];
+  let after = null;
+  do {
+    const r = await gh.graphql(query, { q: toQuery(qualifier), after });
+    if (r.state !== "ok") return r;
+    const page = parsePage(r.data);
+    pages.push(page);
+    after = page.next;
+  } while (after !== null && pages.length < MAX_PAGES);
+  return { state: "ok", list: mergePages(pages) };
+}
+
+// tabs を順に取る。1 タブでも失敗したら、その結果をそのまま返す
+export async function fetchLists(gh, opts) {
+  const lists = {};
+  for (const tab of opts.tabs) {
+    const r = await fetchTab(gh, opts, tab.qualifier);
+    if (r.state !== "ok") return r;
+    lists[tab.key] = r.list;
+  }
+  return { state: "ok", lists };
 }
 
 export function repoOptions(lists) {

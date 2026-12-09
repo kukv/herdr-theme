@@ -1,41 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
-import {
-  LIST_QUERY, PR_TABS, filterByRepo, mergePages, parseSearchPage, relativeTime,
-  repoOptions, searchQuery, tabCounts,
-} from "./model.js";
+import { PR_TABS, filterByRepo, relativeTime, repoOptions, tabCounts } from "./model.js";
 import { pill } from "./ui.js";
-
-const MAX_PAGES = 5;
-
-// 1 タブ分をページ送りで取る。最大 5 ページ (500 件)
-async function fetchTab(gh, qualifier) {
-  const pages = [];
-  let after = null;
-  do {
-    // graphqlArgs は null を文字列 "null" にするので、最初のページでは after を渡さない
-    const vars = { q: searchQuery(qualifier) };
-    if (after !== null) vars.after = after;
-    const r = await gh.graphql(LIST_QUERY, vars);
-    if (r.state !== "ok") return r;
-    const page = parseSearchPage(r.data);
-    pages.push(page);
-    after = page.next;
-  } while (after !== null && pages.length < MAX_PAGES);
-  return { state: "ok", list: mergePages(pages) };
-}
-
-// 全タブを順に取る。1 タブでも失敗したら、その結果をそのまま返す
-export async function fetchLists(gh) {
-  const lists = {};
-  for (const tab of PR_TABS) {
-    const r = await fetchTab(gh, tab.qualifier);
-    if (r.state !== "ok") return r;
-    lists[tab.key] = r.list;
-  }
-  return { state: "ok", lists };
-}
 
 function iconButton(id, icon, onClick, spinning) {
   const t = theme();

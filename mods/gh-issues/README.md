@@ -25,7 +25,7 @@ mod は次の場所から `gh` を探し、見つからなければログイン�
 - `~/.local/bin/gh`
 - `/usr/bin/gh`
 
-見つからないときは "gh not found"、未ログインのときは "not logged in" の状態を表示します。前者は `gh` を上のいずれかに置くかインストールし、後者は `gh auth login` を実行してください。
+見つからないときは "gh was not found."、未ログインのときは "gh is not logged in." と表示します。前者は `gh` を上のいずれかに置くかインストールし、後者は `gh auth login` を実行してください。
 
 ## インストール
 

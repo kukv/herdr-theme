@@ -23,5 +23,6 @@ export function renderButton(_view, _cx) {
     .child("Pull requests")
     .when(typeof count === "number" && count >= 1, (el) =>
       el.child(pill(String(count), t.ansi3, t.background)));
-  return h_flex().size_full().items_center().child(button);
+  // sheet-tabs の項目は 46px の行で少し下寄りに並ぶので、上に余白を足して高さをそろえる
+  return h_flex().size_full().pt(11).items_center().child(button);
 }

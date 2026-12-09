@@ -14,8 +14,8 @@ herdr-app do layout.clone '{"name":"main","as":"<your-layout>"}'
 
 id が `tabs` のノード（sheet-tabs を表示する block）を `row` に組み替えます。
 
-- row の高さは、元の `tabs` ノードの `size` と同じにします。
-- row の最初の子に、元の sheet-tabs の block を置きます。id は `tabs-sheet` など新しいものにして、設定はそのまま引き継ぎます。
+- row の id は `tabs` のままにし、高さは元の `tabs` ノードの `size` と同じにします。
+- row の最初の子に、元の sheet-tabs の block を置きます。id は `tabs-sheet` など新しいものにして、`size` 以外の設定（`window_drag` など）はそのまま引き継ぎます。`size` を付けなければ、ボタンを除いた残りの幅に広がります。
 - row の右端に、次のボタンの block を足します。
 
 ```json

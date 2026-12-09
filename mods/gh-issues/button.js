@@ -19,5 +19,6 @@ export function renderButton(_view, _cx) {
     })
     .child(svg("mods/gh-issues/issue.svg").size(14))
     .child("Issues");
-  return h_flex().size_full().items_center().child(button);
+  // sheet-tabs の項目は 46px の行で少し下寄りに並ぶので、上に余白を足して高さをそろえる
+  return h_flex().size_full().pt(11).items_center().child(button);
 }

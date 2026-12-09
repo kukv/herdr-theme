@@ -31,7 +31,7 @@ import {
   parseIssueDetail,
   issueCloseArgs,
   issueCommentArgs,
-  quote,
+  mentionReply,
   issueTimeline,
 } from "../model.js";
 
@@ -356,9 +356,14 @@ test("issueCommentArgs passes a dash-leading body as its own element after --bod
     "issue", "comment", "7", "-R", W, "--body", "- item",
   ]));
 
-test("quote", () => {
-  assert.equal(quote("a\nb"), "> a\n> b\n\n");
-  assert.equal(quote("a\n"), "> a\n\n");
+test("mentionReply: an empty box gets @login and a space", () => {
+  assert.equal(mentionReply("", "octo"), "@octo ");
+  assert.equal(mentionReply("  \n", "octo"), "@octo ");
+});
+
+test("mentionReply: existing text keeps it and appends the mention", () => {
+  assert.equal(mentionReply("thanks", "octo"), "thanks @octo ");
+  assert.equal(mentionReply("thanks \n", "octo"), "thanks @octo ");
 });
 
 test("graphqlArgs skips null and undefined vars", () =>

@@ -151,8 +151,10 @@ export function splitRepo(repo) {
   const i = repo.indexOf("/");
   return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
 }
-export function quote(text) {
-  return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+// コメントへの返信: 入力欄に「@login 」を足す。書きかけの文字は残す
+export function mentionReply(current, login) {
+  const cur = current.trimEnd();
+  return cur === "" ? `@${login} ` : `${cur} @${login} `;
 }
 // フィルターの候補ごとの件数。全タブの行をまとめ、複数のタブにある同じ番号は 1 件と数える
 export function repoCounts(lists) {

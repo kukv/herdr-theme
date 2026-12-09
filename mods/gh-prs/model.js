@@ -151,8 +151,10 @@ export function splitRepo(repo) {
   const i = repo.indexOf("/");
   return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
 }
-export function quote(text) {
-  return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+// コメントへの返信: 入力欄に「@login 」を足す。書きかけの文字は残す
+export function mentionReply(current, login) {
+  const cur = current.trimEnd();
+  return cur === "" ? `@${login} ` : `${cur} @${login} `;
 }
 // フィルターの候補ごとの件数。全タブの行をまとめ、複数のタブにある同じ番号は 1 件と数える
 export function repoCounts(lists) {
@@ -212,7 +214,7 @@ export function rowBadge(row, tab) {
   return DECISION_BADGES[row.reviewDecision] ?? null;
 }
 
-export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}`;
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision totalCommentsCount commits(last:1){nodes{commit{statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}`;
 
 export const COUNT_QUERY = `query($q:String!){search(type: ISSUE, query: $q, first: 0){issueCount}}`;
 
@@ -239,6 +241,7 @@ export function parseSearchPage(data) {
       reviewDecision: n.reviewDecision ?? null,
       checks: CHECKS[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
       checkSummary: checkSummary(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
+      commentCount: n.totalCommentsCount ?? 0,
     }));
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
@@ -433,6 +436,35 @@ export function hunkTail(diffHunk, n) {
   return lines.filter((l) => !l.startsWith("@@") && !l.startsWith("\\")).slice(-n).map((l) => l.slice(1));
 }
 
+// コメントとレビュースレッドを 1 つの列にし、古い順に並べる。スレッドは最初のコメントの時刻で並べ、
+// コメントのないスレッドは最後に置く。index は元の配列での位置
+export function prTimeline(pr) {
+  const at = (x) => {
+    const iso = x.type === "thread" ? x.item.comments[0]?.createdAt : x.item.createdAt;
+    return iso ? Date.parse(iso) : Infinity;
+  };
+  return [
+    ...pr.comments.map((item, index) => ({ type: "comment", item, index })),
+    ...pr.threads.map((item, index) => ({ type: "thread", item, index })),
+  ].sort((a, b) => at(a) - at(b));
+}
+
+// ログを開ける失敗したジョブ（Actions の CheckRun で jobId と runId があるもの）
+export function hasLog(c) {
+  return c.kind === "run" && c.state === "failure" && c.jobId != null && c.runId != null;
+}
+
+// 詳細を開いたときに最初から開いておくジョブ（デザインでは失敗したジョブが開いている）
+export function autoExpandJobs(checks) {
+  return checks.filter(hasLog).map((c) => c.jobId);
+}
+
+// ログが取れなかったときの文言。410 は GitHub がログを消したもの
+export function logErrorMessage(message) {
+  if (/HTTP 410/.test(message)) return "This log is no longer available on GitHub.";
+  return message || "Could not load the log.";
+}
+
 export function failedRunIds(checks) {
   const ids = checks
     .filter((c) => c.kind === "run" && c.state === "failure" && c.runId != null)
@@ -486,6 +518,64 @@ export function rerunFailedArgs({ repo, runId }) {
 
 export function jobLogArgs({ repo, jobId }) {
   return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`, "--allow-escape-sequences"];
+}
+
+// --- コミットのタブ ---
+export function commitArgs({ repo, sha }) {
+  return ["api", `repos/${repo}/commits/${sha}`];
+}
+
+export function commitTabProps(repo, sha) {
+  return { view: "commit", repo, sha };
+}
+
+// REST のコミットを、タブに出す形にする
+export function parseCommitFiles(stdout) {
+  const c = JSON.parse(stdout);
+  return {
+    sha: c.sha,
+    short: c.sha.slice(0, 7),
+    url: c.html_url,
+    headline: (c.commit?.message ?? "").split("\n")[0],
+    author: c.author?.login ?? c.commit?.author?.name ?? "ghost",
+    date: c.commit?.author?.date ?? null,
+    additions: c.stats?.additions ?? 0,
+    deletions: c.stats?.deletions ?? 0,
+    files: (c.files ?? []).map((f) => ({
+      path: f.filename,
+      previous: f.previous_filename ?? null,
+      status: f.status,
+      additions: f.additions ?? 0,
+      deletions: f.deletions ?? 0,
+      patch: f.patch ?? null,
+    })),
+  };
+}
+
+// diff の行に種類を付ける
+export function patchLines(patch) {
+  if (!patch) return [];
+  return patch.split("\n").map((text) => ({
+    kind: text.startsWith("@@") ? "hunk" : text.startsWith("+") ? "add" : text.startsWith("-") ? "del" : "context",
+    text,
+  }));
+}
+
+// 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
+export function limitPatch(lines, max) {
+  return { lines: lines.slice(0, max), hidden: Math.max(0, lines.length - max) };
+}
+
+// 最初から閉じておくファイルの番号。上から数えた行数（1 ファイルは maxPerFile まで）が
+// budget を超えたファイルと、それより後のファイルは閉じる。大きなコミットで描画が止まらないようにするため
+export function collapsedFiles(files, budget, maxPerFile) {
+  const out = new Set();
+  let total = 0;
+  files.forEach((f, i) => {
+    total += Math.min(patchLines(f.patch).length, maxPerFile);
+    if (total > budget) out.add(i);
+  });
+  return out;
 }
 
 // --- Open in worktree (PR only) ---

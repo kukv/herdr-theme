@@ -85,6 +85,7 @@ docs/superpowers/plans/      実装計画
 - タブは Mine（`author:@me`）/ Assigned（`assignee:@me`）/ Review requested（`review-requested:@me`）。どれにも `is:pr is:open archived:false` を付ける
 - フィルターは Repository だけ。タブの件数はフィルターをかけたあとの数
 - ボタンのバッジは Review requested の件数
+- 一覧の行の右の列にコメントの件数（`totalCommentsCount`）を出す（2026-12-09 にユーザーが決定）
 
 ### PR 詳細
 
@@ -94,10 +95,10 @@ docs/superpowers/plans/      実装計画
   2. Description（Markdown）
   3. Reviewers、Labels
   4. Merge：リポジトリで許可されている方法だけを選べる。admin のときだけ強制マージ（`--admin`）を出す。Close はコメントを付けられる
-  5. レビュースレッド：Reply と Resolve ができる。解決済みは折りたたむ
-  6. Conversation：Quote reply ができる
-  7. 下部：コメント欄、Open in browser、Open in worktree
-- Checks：失敗したジョブはログの末尾を展開して見られる。失敗したジョブの再実行（Re-run failed jobs）ボタンを付ける
+  5. Conversation：レビュースレッドと通常のコメントを分けず、古い順に 1 列で並べる。スレッドは Reply と Resolve ができ、解決済みは折りたたむ。通常のコメントの返信は入力欄に `@<login> ` を入れる（2026-12-09 にユーザーが変更。ボタンの文言「Reply」はこちらで決めた）
+  6. 下部：コメント欄（複数行）、Open in worktree。Open in browser は上部の ↗ アイコン（Issue と同じ形。2026-12-09 にユーザーが変更）
+- Commits：コミットをクリックすると、herdr のメインのタブに gh-prs の画面（`props.view = "commit"`）を開き、変更ファイルと diff を出す（2026-12-09 にユーザーが決定）
+- Checks：失敗したジョブはログの末尾を最初から開いて見せる（デザインどおり）。GitHub がログを消していた（HTTP 410）ときはその旨と View full log のリンクを出す。失敗したジョブの再実行（Re-run failed jobs）ボタンを付ける
 - Open in worktree の流れ
   1. スペースのリモート URL から、PR のリポジトリのローカル clone を探す
   2. `pull/N/head` を fetch する
@@ -107,7 +108,7 @@ docs/superpowers/plans/      実装計画
 ### Issue（gh-issues）
 
 - 一覧のタブは Created（`author:@me`）/ Assigned（`assignee:@me`）。どちらも `is:issue is:open archived:false`。フィルターは Repository だけ
-- 詳細：メタ情報（Assignees、Labels、Milestone、Linked PR）、本文、コメント（Quote reply ができる）。下部にコメント欄と Close issue
+- 詳細：メタ情報（Assignees、Labels、Milestone、Linked PR）、本文、コメント（Reply で入力欄に `@<login> ` を入れる）。下部にコメント欄（複数行）と Close issue
 
 ### データ
 
@@ -127,7 +128,7 @@ PR と Issue の両方で使うもの（両方の mod に同じものを持た�
 - `parseSearch(json)`：一覧のレスポンスを、行の配列 `{repo, number, title, url, updatedAt, …}` と件数に変換する
 - `repoOptions(lists)`、`filterByRepo(rows, repo)`：フィルターの候補と、フィルターの適用
 - `parseRemote(url)`：https / ssh / `.git` 付きのリモート URL から `owner/name` を取り出す
-- `quote(text)`：Quote reply 用に、各行の先頭に `> ` を付ける
+- `mentionReply(current, login)`：Reply 用に、入力欄の文字の後ろに `@login ` を足す
 - `tailLines(text, n)`：ログの末尾 n 行を返す
 - `relativeTime(iso, now)`：「3h」のような相対時刻
 - `togglePanelCommands(layoutTree, id)`：パネルを開閉するための `run` 呼び出しの列（開くときは `layout.select` と `layout.show`、閉じるときは `layout.hide`）

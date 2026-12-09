@@ -1,0 +1,8 @@
+{
+  "name": "herdr-gh-mods",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test mods/**/test/*.test.js"
+  }
+}

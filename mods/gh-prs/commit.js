@@ -130,7 +130,11 @@ export function renderCommitTab(view, _cx) {
         id: "gh-prs-commit-diff", list: c.list, files: c.data.files, rows: commitRows(c),
         width: Math.max(diffViewWidth(c.list), c.textWidth),
         onClick: (row, _shift, cx) => clickRow(c, row, cx),
-        onHeader: (file, cx) => toggleFile(c, file, cx),
+        // 開閉で上の行の高さが変わるので、そのファイルの見出しを上端に戻す
+        onHeader: (file, cx) => {
+          toggleFile(c, file, cx);
+          scrollToFile(c.list, commitRows(c), file, cx);
+        },
         onResize: () => {
           c.rows = null;
         },

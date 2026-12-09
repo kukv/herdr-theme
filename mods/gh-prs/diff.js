@@ -110,6 +110,12 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onHeader
     .on_mouse_down("left", (e) => {
       list.shift = e.modifiers.shift;
     })
+    // 固定の見出しで押して外で離したときも、次の行のクリックを止めないよう戻す
+    .on_mouse_up("left", (_e, cx) => {
+      if (list.stickyPress) cx.timer.after(STEP_MS, () => {
+        list.stickyPress = false;
+      });
+    })
     // スクロールの位置を知らせるイベントはないので、ホイールとスクロールバーのドラッグで描き直して固定の見出しを合わせる
     .on_scroll_wheel((_e, cx) => cx.notify())
     .on_mouse_move((e, cx) => {
@@ -121,12 +127,23 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onHeader
           (range) => rows.slice(range.start, range.end).map(renderRow))
           .track_scroll(list.handle)
           .on_item_click((key, cx) => {
+            // 固定の見出しのクリックが下の行にも届いたときは、行のクリックとして扱わない
+            if (list.stickyPress) return;
             const row = rows.find((r) => r.key === key);
             if (row) onClick(row, list.shift === true, cx);
           })
           .size_full())))
     .when(topRow !== null, (el) => el.child(div().id(`${id}-sticky`).absolute().top(0).left(0).w(view)
-      .on_click((_e, cx) => onHeader(topRow.file, cx))
+      .on_mouse_down("left", () => {
+        list.stickyPress = true;
+      })
+      .on_click((_e, cx) => {
+        onHeader(topRow.file, cx);
+        // 同じクリックで行の on_item_click が先でも後でも無視できるよう、少し待ってから戻す
+        cx.timer.after(STEP_MS, () => {
+          list.stickyPress = false;
+        });
+      })
       .child(fileRow(topRow, files[topRow.file], view))))
     // 縦のスクロールバーは横スクロールの外に置き、横に流しても見えるようにする。
     // リストの箱は中身の幅で広く、そこから表示の大きさを取ると画面の外に出るので、バーの箱から取る

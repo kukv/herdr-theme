@@ -551,7 +551,11 @@ export function renderReviewTab(view, _cx) {
         id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),
         width: Math.max(diffViewWidth(r.list), r.textWidth),
         onClick: (row, shift, cx) => clickRow(view, row, shift, cx),
-        onHeader: (file, cx) => toggleFile(r, file, cx),
+        // 開閉で上の行の高さが変わるので、そのファイルの見出しを上端に戻す
+        onHeader: (file, cx) => {
+          toggleFile(r, file, cx);
+          scrollToFile(r.list, reviewRows(r), file, cx);
+        },
         onResize: () => {
           r.rows = null;
         },

@@ -816,7 +816,7 @@ export function contentWidth(patches, viewWidth) {
   return Math.max(viewWidth, Math.ceil(longest * MONO_PX * DIFF_TAIL) + DIFF_GUTTER + DIFF_SLACK);
 }
 
-// 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、Resolved / outdated の印の行 18 と間 8、
+// 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、outdated の印の行 18 と間 8（行のないスレッドだけ）、
 // 各コメントは見出し 18、間 2、本文。コメントの間は 8
 function threadHeight(th, width) {
   const mark = th.line == null ? 18 + 8 : 0;

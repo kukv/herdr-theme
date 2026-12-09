@@ -75,8 +75,8 @@ function patchView(view, f, i) {
   }
   const look = {
     hunk: (el) => el.bg(t.raised).text_color(t.muted),
-    add: (el) => el.bg(tintBg(t.ansi2, 0.1)).text_color(t.foreground),
-    del: (el) => el.bg(tintBg(t.ansi1, 0.1)).text_color(t.foreground),
+    add: (el) => el.bg(tintBg(t.ansi2, 0.22)).text_color(t.foreground),
+    del: (el) => el.bg(tintBg(t.ansi1, 0.22)).text_color(t.foreground),
     context: (el) => el.text_color(t.foreground),
   };
   return v_flex()

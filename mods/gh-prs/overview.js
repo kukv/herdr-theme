@@ -2,11 +2,12 @@ import { div, svg } from "gpui-kit";
 import { Checkbox, Input, Popover, TextView, Textarea, h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 import {
-  avatarColor, closeArgs, hunkTail, mentionReply, mergeArgs, mergeBlocked, mergeBlockers, prTimeline, relativeTime,
-  replyThreadMutation, resolveThreadMutation, tintBg,
+  avatarColor, closeArgs, hunkDiffLines, mentionReply, mergeArgs, mergeBlocked, mergeBlockers, prTimeline, relativeTime,
+  replyThreadMutation, resolveThreadMutation, threadWhere, tintBg,
 } from "./model.js";
 import { act, askConfirm, runOp } from "./detail.js";
 import { button } from "./ui.js";
+import { renderPatch } from "./diff.js";
 
 const METHOD_LABELS = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" };
 const MERGE_LABELS = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
@@ -201,10 +202,6 @@ function commentItem(id, c, now, extra) {
       .when(extra !== null, (el) => el.child(extra)));
 }
 
-function threadWhere(th) {
-  return th.line == null ? th.path : `${th.path}:${th.line}`;
-}
-
 function thread(view, th, now) {
   const t = theme();
   const d = view.state.detail;
@@ -221,14 +218,14 @@ function thread(view, th, now) {
     runOp(view, cx, `resolve:${th.id}`, () => view.gh.graphql(m.query, m.vars));
   };
   const mono = String(settings().font_family);
-  const hunk = hunkTail(th.diffHunk, HUNK_LINES);
+  // 範囲のスレッドは範囲の行がすべて入るように出す
+  const span = th.startLine != null && th.line != null ? th.line - th.startLine + 1 : 0;
+  const hunk = hunkDiffLines(th.diffHunk, Math.max(HUNK_LINES, span));
   return v_flex().rounded(8).border_1().border_color(t.border).overflow_hidden()
     .child(div().px(10).py(6).bg(t.raised).border_b_1().border_color(t.border).text_size(11)
       .text_color(t.muted).font_family(mono).truncate().child(threadWhere(th)))
-    .when(hunk.length > 0, (el) => el.child(v_flex().px(10).py(6).bg(t.background)
-      .border_b_1().border_color(t.border).font_family(mono).text_size(11).line_height("17.6px")
-      .text_color(t.foreground)
-      .children(hunk.map((l) => div().whitespace_nowrap().truncate().child(l === "" ? " " : l)))))
+    .when(hunk.length > 0, (el) => el.child(div().border_b_1().border_color(t.border)
+      .child(renderPatch({ id: `gh-prs-thread-hunk-${th.id}`, lines: hunk, hidden: 0, moreUrl: "" }))))
     .child(v_flex().p(10).gap(10)
       .children(th.comments.map((c, i) => commentItem(`gh-prs-t-${th.id}-${i}`, c, now, null)))
       .when(!th.resolved && reply !== undefined, (el) => el
@@ -287,6 +284,6 @@ export function renderOverview(view, _cx) {
     .when(pr.state === "OPEN", (el) => el.child(statusBox(pr)))
     .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
     .when(pr.reviewers.length > 0 || pr.labels.length > 0, (el) => el.child(people(pr)))
-    .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)))
-    .when(pr.threads.length + pr.comments.length > 0, (el) => el.child(conversation(view, now)));
+    .when(pr.threads.length + pr.comments.length > 0, (el) => el.child(conversation(view, now)))
+    .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)));
 }

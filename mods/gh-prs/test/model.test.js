@@ -39,7 +39,9 @@ import {
   groupCommitsByDate,
   mergeBlockers,
   mergeBlocked,
-  hunkTail,
+  hunkDiffLines,
+  threadWhere,
+  parseThreads,
   tailLines,
   stripAnsi,
   mergeArgs,
@@ -509,6 +511,8 @@ test("threads and comments", () => {
     resolved: false,
     path: "src/cache.js",
     line: 10,
+    startLine: null,
+    side: "RIGHT",
     diffHunk: "@@ -1,3 +1,4 @@\n const a = 1;\n+const cache = {};",
     comments: [
       { author: "reviewer-a", body: "Why not a Map?", createdAt: "2026-01-02T00:00:00Z" },
@@ -616,18 +620,37 @@ test("mergeBlocked: requirements unmet for BLOCKED, BEHIND and DIRTY only", () =
   for (const s of ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "DRAFT", null]) assert.equal(mergeBlocked(s), false, String(s));
 });
 
-test("hunkTail: the last lines of a diff hunk without the @@ header or the diff marker", () => {
+test("hunkDiffLines: the last lines of a thread's hunk, numbered, without @@ or the no-newline marker", () => {
   const hunk = "@@ -1,5 +1,6 @@\n context\n-old line\n+const a = 1\n+  const b = 2\n end";
-  assert.deepEqual(hunkTail(hunk, 4), ["old line", "const a = 1", "  const b = 2", "end"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+only", 4), ["only"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@", 4), []);
-  assert.deepEqual(hunkTail(null, 4), []);
+  assert.deepEqual(hunkDiffLines(hunk, 4).map((l) => [l.kind, l.oldLine, l.newLine, l.text]), [
+    ["del", 2, null, "-old line"], ["add", null, 2, "+const a = 1"], ["add", null, 3, "+  const b = 2"], ["context", 3, 4, " end"],
+  ]);
+  assert.deepEqual(hunkDiffLines("@@ -1 +1 @@", 4), []);
+  assert.deepEqual(hunkDiffLines(null, 4), []);
 });
 
-test("hunkTail: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
+test("hunkDiffLines: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
   const hunk = "@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n\\ No newline at end of file\n";
-  assert.deepEqual(hunkTail(hunk, 4), ["a", "", "b", "c"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+x\n\\ No newline at end of file", 4), ["x"]);
+  assert.deepEqual(hunkDiffLines(hunk, 4).map((l) => l.text), [" a", " ", "-b", "+c"]);
+});
+
+test("threadWhere: path, line, and a range when there is one", () => {
+  assert.equal(threadWhere({ path: "a.js", line: 9, startLine: null }), "a.js:9");
+  assert.equal(threadWhere({ path: "a.js", line: 9, startLine: 3 }), "a.js:3–9");
+  assert.equal(threadWhere({ path: "a.js", line: null, startLine: null }), "a.js");
+});
+
+test("parseThreads", () => {
+  const nodes = [{
+    id: "T1", isResolved: false, path: "a.js", line: 9, startLine: 3, diffSide: "RIGHT",
+    comments: { nodes: [{ author: { login: "kukv" }, body: "b", createdAt: "2026-12-09T00:00:00Z", diffHunk: "@@ -1 +1 @@\n+x" }] },
+  }, { id: "T2", isResolved: true, path: "b.js", line: null, startLine: null, diffSide: "LEFT", comments: { nodes: [] } }];
+  assert.deepEqual(parseThreads(nodes), [
+    { id: "T1", resolved: false, path: "a.js", line: 9, startLine: 3, side: "RIGHT", diffHunk: "@@ -1 +1 @@\n+x",
+      comments: [{ author: "kukv", body: "b", createdAt: "2026-12-09T00:00:00Z" }] },
+    { id: "T2", resolved: true, path: "b.js", line: null, startLine: null, side: "LEFT", diffHunk: null, comments: [] },
+  ]);
+  assert.deepEqual(parseThreads(undefined), []);
 });
 
 test("stripAnsi", () => {
@@ -1182,8 +1205,9 @@ test("prFilesArgs and draftKey", () => {
 });
 test("parseReviewHead", () => {
   const pullRequest = { id: "PR_1", number: 3, title: "t", url: "u", state: "OPEN", headRefOid: "abc", viewerDidAuthor: false, additions: 4, deletions: 5 };
-  assert.deepEqual(parseReviewHead({ repository: { pullRequest } }), pullRequest);
+  assert.deepEqual(parseReviewHead({ repository: { pullRequest } }), { ...pullRequest, threads: [] });
   assert.match(REVIEW_HEAD_QUERY, /headRefOid viewerDidAuthor/);
+  assert.match(REVIEW_HEAD_QUERY, /reviewThreads\(first:100\)\{nodes\{id isResolved path line startLine diffSide comments/);
 });
 
 test("savedDrafts keeps only well-formed comments", () => {

@@ -262,7 +262,7 @@ export function parseSearchPage(data) {
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
 
-export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
 
 const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
@@ -360,18 +360,7 @@ export function parsePrDetail(data, repo) {
     canAdmin: r.viewerPermission === "ADMIN",
     reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
     labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
-    threads: (pr.reviewThreads?.nodes ?? []).map((t) => ({
-      id: t.id,
-      resolved: t.isResolved,
-      path: t.path,
-      line: t.line,
-      diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
-      comments: (t.comments?.nodes ?? []).map((c) => ({
-        author: c.author?.login ?? "ghost",
-        body: c.body,
-        createdAt: c.createdAt,
-      })),
-    })),
+    threads: parseThreads(pr.reviewThreads?.nodes),
     comments: (pr.comments?.nodes ?? []).map((c) => ({
       author: c.author?.login ?? "ghost",
       body: c.body,
@@ -443,13 +432,36 @@ export function mergeBlocked(mergeStateStatus) {
   return ["BLOCKED", "BEHIND", "DIRTY"].includes(mergeStateStatus);
 }
 
-// スレッドの diff hunk の最後の n 行。@@ の見出し、「\ No newline」の行、末尾の空行は除き、
-// 行頭の +/-/空白の印は外す
-export function hunkTail(diffHunk, n) {
-  if (!diffHunk) return [];
-  const lines = diffHunk.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines.filter((l) => !l.startsWith("@@") && !l.startsWith("\\")).slice(-n).map((l) => l.slice(1));
+// スレッドの diff hunk の最後の n 行を、行番号付きの diff の行にする。@@ の見出し、
+// 「\ No newline」の行、末尾の空行は除く
+export function hunkDiffLines(diffHunk, n) {
+  const lines = numberedPatchLines(diffHunk);
+  if (lines.at(-1)?.text === "") lines.pop();
+  return lines.filter((l) => l.kind !== "hunk" && l.kind !== "note").slice(-n);
+}
+
+// スレッドの場所。範囲のスレッドは「path:start–end」
+export function threadWhere(th) {
+  if (th.line == null) return th.path;
+  return th.startLine == null ? `${th.path}:${th.line}` : `${th.path}:${th.startLine}–${th.line}`;
+}
+
+// GraphQL の reviewThreads の nodes を、詳細とレビューのタブで使う形にする
+export function parseThreads(nodes) {
+  return (nodes ?? []).map((t) => ({
+    id: t.id,
+    resolved: t.isResolved,
+    path: t.path,
+    line: t.line ?? null,
+    startLine: t.startLine ?? null,
+    side: t.diffSide,
+    diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
+    comments: (t.comments?.nodes ?? []).map((c) => ({
+      author: c.author?.login ?? "ghost",
+      body: c.body,
+      createdAt: c.createdAt,
+    })),
+  }));
 }
 
 // コメントとレビュースレッドを 1 つの列にし、古い順に並べる。スレッドは最初のコメントの時刻で並べ、
@@ -581,7 +593,7 @@ export function parseCommitFiles(stdout) {
 }
 
 // --- レビュー ---
-export const REVIEW_HEAD_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id number title url state headRefOid viewerDidAuthor additions deletions}}}`;
+export const REVIEW_HEAD_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id number title url state headRefOid viewerDidAuthor additions deletions reviewThreads(first:100){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt}}}}}}}`;
 
 export function parseReviewHead(data) {
   const pr = data.repository.pullRequest;
@@ -595,6 +607,7 @@ export function parseReviewHead(data) {
     viewerDidAuthor: pr.viewerDidAuthor,
     additions: pr.additions,
     deletions: pr.deletions,
+    threads: parseThreads(pr.reviewThreads?.nodes),
   };
 }
 

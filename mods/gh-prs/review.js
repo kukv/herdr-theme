@@ -8,7 +8,7 @@ import { button } from "./ui.js";
 import {
   MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
-  rangePosition, reviewEvents, reviewPosition, savedDrafts, splitRepo, submitReviewMutation, tintBg,
+  rangePosition, relativeTime, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
 
 const FILES_TIMEOUT = 60000;
@@ -82,7 +82,7 @@ function loadReview(view, cx) {
       r.head = res.head;
       r.files = res.files;
       const saved = savedDrafts(shared(draftKey(r.repo, r.number)));
-      r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES, new Set(saved.comments.map((d) => d.path)));
+      r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES, new Set([...saved.comments.map((d) => d.path), ...res.head.threads.map((th) => th.path)]));
       if (!reviewEvents(res.head.viewerDidAuthor).includes(r.event)) r.event = "COMMENT";
       useDrafts(r, saved);
       r.phase = "ready";
@@ -90,6 +90,23 @@ function loadReview(view, cx) {
       r.phase = res.state;
       r.message = res.message ?? "";
     }
+    cx.notify();
+  });
+}
+
+// GitHub にあるレビュースレッドだけを取り直す（diff や開閉の状態はそのまま）
+function refreshThreads(view, cx) {
+  const r = view.review;
+  const gen = r.gen;
+  cx.spawn(async (cx) => {
+    let a;
+    try {
+      a = await fetchHead(view, r);
+    } catch {
+      return;
+    }
+    if (r.gen !== gen || !a.head) return;
+    r.head = { ...r.head, threads: a.head.threads };
     cx.notify();
   });
 }
@@ -221,6 +238,22 @@ function draftItem(view, d, outdated) {
     .child(div().text_size(12.5).line_height("19px").child(d.body));
 }
 
+function postedThread(th) {
+  const t = theme();
+  const now = Date.now();
+  return v_flex().gap(8).px(12).py(8).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
+    .when(th.resolved || th.line == null, (el) => el.child(h_flex().gap(6).text_size(11.5).text_color(t.muted)
+      .when(th.line == null, (e) => e.child(div().child(threadWhere(th))))
+      .when(th.line == null, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated")))
+      .when(th.resolved, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi5, 0.15)).text_color(t.ansi5).child("Resolved")))))
+    .children(th.comments.map((c) => v_flex().gap(2)
+      .child(h_flex().gap(4).text_size(11.5).text_color(t.muted)
+        .child(svg("mods/gh-prs/comment.svg").flex_none().size(12))
+        .child(div().font_medium().text_color(t.foreground).child(c.author))
+        .child(div().child(`· ${relativeTime(c.createdAt, now)}`)))
+      .child(div().text_size(12.5).line_height("19px").child(c.body))));
+}
+
 function composeBox(view) {
   const t = theme();
   const editing = view.review.compose.id !== null;
@@ -242,10 +275,12 @@ function rowExtra(view, f) {
     if (!p) return null;
     const pos = { path: f.path, ...p };
     const here = r.drafts.filter((d) => d.path === pos.path && d.line === pos.line && d.side === pos.side && !r.outdated.has(d.id));
+    const posted = r.head.threads.filter((th) => th.path === pos.path && th.line === pos.line && th.side === pos.side);
     const c = r.compose;
     const composing = c !== null && samePos(c, pos);
-    if (here.length === 0 && !composing) return null;
+    if (here.length === 0 && posted.length === 0 && !composing) return null;
     return v_flex()
+      .children(posted.map(postedThread))
       .children(here.map((d) => (composing && c.id === d.id ? composeBox(view) : draftItem(view, d, false))))
       .when(composing && c.id === null, (el) => el.child(composeBox(view)));
   };
@@ -256,6 +291,8 @@ function fileCard(view, f, i) {
   const r = view.review;
   const open = !r.collapsed.has(i);
   const stale = r.drafts.filter((d) => d.path === f.path && r.outdated.has(d.id));
+  // GitHub 側で行がなくなったスレッド（outdated）はカードの先頭に出す
+  const lost = r.head.threads.filter((th) => th.path === f.path && th.line == null);
   const patch = limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES);
   // 入力欄で選んでいる行の範囲（このファイルのとき）
   const c = r.compose;
@@ -270,6 +307,7 @@ function fileCard(view, f, i) {
       },
     }))
     .when(open, (el) => el
+      .children(lost.map(postedThread))
       .children(stale.map((d) => draftItem(view, d, true)))
       .child(f.patch === null
         ? div().px(12).py(8).text_size(12).text_color(t.muted).child("Can't comment on this file here.")
@@ -350,6 +388,7 @@ function submitReview(view, active, cx) {
       if (r.compose !== null && done.has(r.compose.id)) closeCompose(view, cx);
       view.bodyBox.set_value("");
       r.submitted = true;
+      refreshThreads(view, cx);
     } else {
       r.error = res.message || "Could not submit the review.";
     }

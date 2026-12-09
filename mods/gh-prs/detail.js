@@ -2,8 +2,8 @@ import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
-  PR_DETAIL_QUERY, checkTotals, commentArgs, failedRunIds, fetchErrorLine, jobLogArgs, parsePrDetail, parseRemotes,
-  parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  PR_DETAIL_QUERY, checkTotals, commentArgs, failedRunIds, fetchErrorLine, groupCommitsByDate, jobLogArgs, parsePrDetail,
+  parseRemotes, parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button, countTag, panelHeader } from "./ui.js";
@@ -16,7 +16,7 @@ const DETAIL_TABS = [
 const CONFIRM_MS = 5000;
 const LOG_TIMEOUT = 60000;
 const LOG_LINES = 200;
-const LOG_LINE_PX = 16;
+const LOG_LINE_PX = 18;
 const LOG_MAX_PX = 320;
 const FETCH_TIMEOUT = 60000;
 
@@ -336,23 +336,24 @@ function emptyNote(text) {
   return div().py(8).text_size(12).text_color(theme().muted).child(text);
 }
 
-// コミットは新しいものを上にする
+// コミットは古いものを上にし、日付ごとに見出しを付ける
 function renderCommits(pr) {
   const t = theme();
   const mono = String(settings().font_family);
   const now = Date.now();
   if (pr.commits.length === 0) return emptyNote("No commits.");
-  return v_flex().children([...pr.commits].reverse().map((c) =>
-    h_flex().gap(12).py(10).items_start().border_b_1().border_color(t.border)
-      .child(div().flex_none().size(7).mt(6).rounded_full().border_1().border_color(t.muted))
-      .child(v_flex().flex_1().min_w(0).gap(4)
-        .child(div().truncate().child(c.headline))
-        .child(div().text_size(11.5).text_color(t.muted)
-          .child(`${c.author} · ${relativeTime(c.committedAt, now)}`)))
-      .child(div().flex_none().pt(2).text_size(11.5).text_color(t.muted).font_family(mono).child(c.short))));
+  return v_flex().children(groupCommitsByDate(pr.commits).map((g, gi) => v_flex().when(gi > 0, (el) => el.pt(14))
+    .child(div().pb(6).text_size(11.5).text_color(t.muted).child(g.date))
+    .children(g.commits.map((c) =>
+      h_flex().gap(12).py(10).items_start().border_b_1().border_color(t.border)
+        .child(div().flex_none().size(7).mt(6).rounded_full().border_1().border_color(t.muted))
+        .child(v_flex().flex_1().min_w(0).gap(4)
+          .child(div().line_height("19.5px").child(c.headline))
+          .child(div().text_size(11.5).text_color(t.muted)
+            .child(`${c.author} · ${relativeTime(c.committedAt, now)}`)))
+        .child(div().flex_none().pt(2).text_size(11.5).text_color(tintBg(t.foreground, 0.7))
+          .font_family(mono).child(c.short))))));
 }
-
-const CHECK_ORDER = { failure: 0, pending: 1 };
 
 function checkIcon(state) {
   const t = theme();
@@ -416,8 +417,8 @@ function logArea(view, check) {
   // max_h では縦にスクロールしないので、長いログだけ高さを決める
   const tall = log.lines.length * LOG_LINE_PX + 16 > LOG_MAX_PX;
   return box.child(v_flex().id(`gh-prs-log-${check.jobId}`).when(tall, (el) => el.h(LOG_MAX_PX)).overflow_y_scrollbar()
-    .track_scroll(log.scroll).px(10).py(8).rounded(6).bg(t.surface)
-    .font_family(String(settings().font_family)).text_size(11.5).line_height(`${LOG_LINE_PX}px`)
+    .track_scroll(log.scroll).px(10).py(8).rounded(6).bg(t.background).text_color(t.foreground)
+    .font_family(String(settings().font_family)).text_size(11).line_height(`${LOG_LINE_PX}px`)
     .child(h_flex().id(`gh-prs-log-x-${check.jobId}`).flex_none().items_start().overflow_x_scrollbar()
       .child(v_flex().flex_none()
         .children(log.lines.map((l) => div().whitespace_nowrap().child(l === "" ? " " : l)))))
@@ -429,7 +430,8 @@ function checkRow(view, c, i, last) {
   const d = view.state.detail;
   const row = h_flex().h(36).px(12).gap(10).items_center()
     .child(checkIcon(c.state))
-    .child(div().flex_1().min_w(0).truncate().child(c.name));
+    .child(div().flex_1().min_w(0).truncate().child(c.name))
+    .when(c.duration != null, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(c.duration)));
   if (c.kind === "status") {
     return row.when(!last, (el) => el.border_b_1().border_color(t.border))
       .when(Boolean(c.url), (el) => el.child(div().id(`gh-prs-check-link-${i}`).flex_none()
@@ -437,21 +439,30 @@ function checkRow(view, c, i, last) {
         .on_click(act(view, (_e, cx) => openUrl(view, cx, c.url)))
         .child("Details ↗")));
   }
-  if (!hasLog(c)) return row.when(!last, (el) => el.border_b_1().border_color(t.border));
+  if (!hasLog(c)) {
+    return row.when(c.state === "failure", (el) => el.bg(tintBg(t.ansi1, 0.06)))
+      .when(!last, (el) => el.border_b_1().border_color(t.border));
+  }
   const open = d.expanded.has(c.jobId);
-  return v_flex().bg(t.raised).when(!last, (el) => el.border_b_1().border_color(t.border))
+  return v_flex().bg(tintBg(t.ansi1, 0.06)).when(!last, (el) => el.border_b_1().border_color(t.border))
     .child(row.id(`gh-prs-check-${c.jobId}`).cursor_pointer()
       .on_click(act(view, (_e, cx) => toggleLog(view, cx, c)))
-      .child(div().flex_none().text_size(11).text_color(t.muted).child(open ? "▾" : "▸")))
-    .when(open, (el) => el.child(logArea(view, c)));
+      .child(svg(`mods/gh-prs/${open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12)
+        .text_color(t.muted)))
+    .when(open, (el) => el.child(logArea(view, c)))
+    .when(open && Boolean(c.url), (el) => el.child(div().px(12).pb(10).text_size(12)
+      .child(div().id(`gh-prs-check-log-link-${c.jobId}`).text_color(t.accent).cursor_pointer()
+        .on_click(act(view, (_e, cx) => openUrl(view, cx, c.url)))
+        .child("View full log in browser ↗"))));
 }
 
-// 失敗、実行中、それ以外の順に並べる
+// 並びは GitHub の順のまま
 function renderChecks(view) {
   const d = view.state.detail;
   const t = theme();
-  const checks = [...d.pr.checks].sort((a, b) => (CHECK_ORDER[a.state] ?? 2) - (CHECK_ORDER[b.state] ?? 2));
+  const checks = d.pr.checks;
   if (checks.length === 0) return emptyNote("No checks.");
+  const totals = checkTotals(checks);
   const runIds = failedRunIds(checks);
   const rerun = (_e, cx) => runOp(view, cx, "rerun", async () => {
     for (const runId of runIds) {
@@ -461,9 +472,16 @@ function renderChecks(view) {
     return { state: "ok" };
   });
   return v_flex().gap(10)
-    .when(runIds.length > 0, (el) => el.child(h_flex().justify_end()
-      .child(button("gh-prs-rerun", d.busy === "rerun" ? "Re-running…" : "Re-run failed jobs",
-        { h: 26, disabled: d.busy !== null, onClick: act(view, rerun) }))))
+    .child(h_flex().gap(10).items_center()
+      .child(h_flex().flex_1().min_w(0).text_size(12).text_color(tintBg(t.foreground, 0.7))
+        .child(div().text_color(t.ansi2).child(`${totals.passed} passed`))
+        .child(" · ")
+        .child(div().text_color(t.ansi1).child(`${totals.failed} failed`))
+        .when(totals.pending > 0, (el) => el.child(" · ")
+          .child(div().text_color(t.ansi3).child(`${totals.pending} pending`))))
+      .when(runIds.length > 0, (el) => el.child(button("gh-prs-rerun",
+        d.busy === "rerun" ? "Re-running…" : "Re-run failed jobs",
+        { h: 26, px: 10, rounded: 6, disabled: d.busy !== null, onClick: act(view, rerun) }))))
     .child(v_flex().rounded(8).border_1().border_color(t.border).overflow_hidden()
       .children(checks.map((c, i) => checkRow(view, c, i, i === checks.length - 1))));
 }

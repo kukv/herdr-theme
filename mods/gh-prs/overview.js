@@ -112,13 +112,14 @@ function methodMenu(view) {
       .shadow_lg().children(d.pr.mergeMethods.map(item)));
 }
 
-// Merge のボタン。条件を満たしていなければ無効、強制のときは ansi3 の色
-function mergeButton(label, { blocked, forcing, busy, onClick }) {
+// Merge のボタン。条件を満たしていなければ無効、強制のときは ansi3 の色。
+// コンフリクトは強制しても飛ばせないので、常に無効
+function mergeButton(label, { blocked, conflicting, forcing, busy, onClick }) {
   const t = theme();
-  const off = blocked && !forcing;
+  const off = conflicting || (blocked && !forcing);
   return h_flex().id("gh-prs-merge").flex_1().h(32).rounded(8).items_center().justify_center().text_size(12)
-    .bg(forcing ? t.ansi3 : off ? t.raised : t.solid)
-    .text_color(forcing ? t.background : off ? t.muted : t.solid_foreground)
+    .bg(off ? t.raised : forcing ? t.ansi3 : t.solid)
+    .text_color(off ? t.muted : forcing ? t.background : t.solid_foreground)
     .when(busy, (el) => el.opacity(0.5))
     .when(!off && !busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(onClick))
     .child(label);
@@ -131,11 +132,12 @@ function mergeBox(view) {
   const busy = d.busy !== null;
   const canMerge = !pr.isDraft && pr.mergeMethods.length > 0;
   const blocked = mergeBlocked(pr.mergeStateStatus);
+  const conflicting = pr.status.conflicts === "conflicting";
   const forcing = pr.canAdmin && d.admin;
   const warning = forcing
     ? mergeBlockers(pr.status, pr.checks.filter((c) => c.state === "failure").length) : null;
   const merge = (_e, cx) => {
-    if (blocked && !forcing) return;
+    if (conflicting || (blocked && !forcing)) return;
     if (d.confirm !== "merge") return askConfirm(view, cx, "merge");
     runOp(view, cx, "merge", () => view.gh.run(
       mergeArgs({ repo: d.repo, number: d.number, method: d.method, admin: pr.canAdmin && d.admin })),
@@ -169,7 +171,7 @@ function mergeBox(view) {
     .when(warning !== null, (el) => el.child(div().px(8).py(6).rounded(6).bg(tintBg(t.ansi3, 0.1))
       .text_size(11.5).line_height("17px").text_color(t.ansi3).child(warning)))
     .child(h_flex().gap(8)
-      .when(canMerge, (el) => el.child(mergeButton(mergeLabel, { blocked, forcing, busy, onClick: merge })))
+      .when(canMerge, (el) => el.child(mergeButton(mergeLabel, { blocked, conflicting, forcing, busy, onClick: merge })))
       .child(button("gh-prs-close-open", "Close…", {
         h: 32, px: 14, disabled: busy, onClick: act(view, () => { d.closing = !d.closing; }),
       })))

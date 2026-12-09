@@ -575,6 +575,12 @@ test("hunkTail: the last lines of a diff hunk without the @@ header or the diff 
   assert.deepEqual(hunkTail(null, 4), []);
 });
 
+test("hunkTail: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
+  const hunk = "@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n\\ No newline at end of file\n";
+  assert.deepEqual(hunkTail(hunk, 4), ["a", "", "b", "c"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+x\n\\ No newline at end of file", 4), ["x"]);
+});
+
 test("stripAnsi", () => {
   assert.equal(stripAnsi("\x1b[31mFAIL\x1b[0m ok"), "FAIL ok");
   assert.equal(stripAnsi("\x1b[1;32mpass\x1b[m\x1b[2K\x1b[?25h done"), "pass done");

@@ -423,10 +423,13 @@ export function mergeBlocked(mergeStateStatus) {
   return ["BLOCKED", "BEHIND", "DIRTY"].includes(mergeStateStatus);
 }
 
-// スレッドの diff hunk の最後の n 行。@@ の見出しと行頭の +/-/空白の印は外す
+// スレッドの diff hunk の最後の n 行。@@ の見出し、「\ No newline」の行、末尾の空行は除き、
+// 行頭の +/-/空白の印は外す
 export function hunkTail(diffHunk, n) {
   if (!diffHunk) return [];
-  return diffHunk.split("\n").filter((l) => !l.startsWith("@@")).slice(-n).map((l) => l.slice(1));
+  const lines = diffHunk.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.filter((l) => !l.startsWith("@@") && !l.startsWith("\\")).slice(-n).map((l) => l.slice(1));
 }
 
 export function failedRunIds(checks) {

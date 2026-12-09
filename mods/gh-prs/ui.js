@@ -19,7 +19,7 @@ export function countTag(text, active) {
 
 // 文字のボタン。kind は outline / primary / ghost / danger。disabled のときはクリックを無視する。
 // 高さ 32 のボタンは角丸 8
-export function button(id, label, { onClick, disabled = false, kind = "outline", grow = false, h = 30, px = 12 } = {}) {
+export function button(id, label, { onClick, disabled = false, kind = "outline", grow = false, h = 30, px = 12, rounded = h >= 32 ? 8 : 7 } = {}) {
   const t = theme();
   const look = {
     outline: (el) => el.border_1().border_color(t.input).text_color(t.foreground),
@@ -27,7 +27,7 @@ export function button(id, label, { onClick, disabled = false, kind = "outline",
     ghost: (el) => el.text_color(t.muted),
     danger: (el) => el.border_1().border_color(tintBg(t.ansi1, 0.5)).bg(tintBg(t.ansi1, 0.1)).text_color(t.ansi1),
   }[kind];
-  return look(h_flex().id(id).flex_none().h(h).px(px).rounded(h >= 32 ? 8 : 7).items_center().justify_center()
+  return look(h_flex().id(id).flex_none().h(h).px(px).rounded(rounded).items_center().justify_center()
     .text_size(12))
     .when(grow, (el) => el.flex_1())
     .when(disabled, (el) => el.opacity(0.5))

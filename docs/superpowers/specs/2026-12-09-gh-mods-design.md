@@ -190,7 +190,7 @@ Merge と Close は、1 回目のクリックで「Confirm …」に変わり、
 
 ### 判定の細部（こちらで決めたこと）
 
-- 強制マージを出すのは、PR の `viewerCanMergeAsAdmin` が true のときだけ（「admin のとき」をこう解釈した）
+- 強制マージを出すのは、`repository.viewerPermission` が ADMIN のときだけ（`viewerCanMergeAsAdmin` は rulesets のリポジトリでは常に false で使えないため。2026-12-09 に修正）
 - 許可されているマージ方法は、`repository.{squashMergeAllowed, mergeCommitAllowed, rebaseMergeAllowed}` から決める
 - Checks のうち、Actions の CheckRun はジョブ ID（`databaseId`）とラン ID（`checkSuite.workflowRun.databaseId`）を持つので、ログと Re-run を出す。外部の StatusContext は、名前、状態、詳細リンクだけを出す
 - PR の Close は `gh pr close -c`。Merge と同じく、2 回クリックで確定する

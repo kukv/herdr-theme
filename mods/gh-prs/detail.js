@@ -1,7 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { InputState, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
-import { PR_DETAIL_QUERY, commentArgs, parsePrDetail, splitRepo } from "./model.js";
+import {
+  PR_DETAIL_QUERY, commentArgs, failedRunIds, jobLogArgs, parsePrDetail, relativeTime,
+  rerunFailedArgs, splitRepo, tailLines,
+} from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button } from "./ui.js";
 
@@ -11,6 +14,9 @@ const DETAIL_TABS = [
   { key: "checks", label: "Checks" },
 ];
 const CONFIRM_MS = 5000;
+const LOG_TIMEOUT = 60000;
+const LOG_LINES = 200;
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 export function openDetail(view, repo, number, cx) {
   closeDetail(view);
@@ -18,6 +24,7 @@ export function openDetail(view, repo, number, cx) {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
     busy: null, opError: "", confirm: null, confirmGen: 0,
     method: null, admin: false, closing: false, showResolved: false,
+    expanded: new Set(), logs: new Map(),
   };
   view.state.detailTab = "overview";
   view.commentBox.set_value("");
@@ -201,6 +208,132 @@ function stateMessage(view) {
       { h: 28, onClick: (_e, cx) => loadDetail(view, cx) })));
 }
 
+function emptyNote(text) {
+  return div().py(8).text_size(12).text_color(theme().muted).child(text);
+}
+
+// コミットは新しいものを上にする
+function renderCommits(pr) {
+  const t = theme();
+  const mono = String(settings().font_family);
+  const now = Date.now();
+  if (pr.commits.length === 0) return emptyNote("No commits.");
+  return v_flex().children([...pr.commits].reverse().map((c) =>
+    h_flex().gap(12).py(10).items_start().border_b_1().border_color(t.border)
+      .child(div().flex_none().size(7).mt(6).rounded_full().border_1().border_color(t.muted))
+      .child(v_flex().flex_1().min_w(0).gap(4)
+        .child(div().truncate().child(c.headline))
+        .child(div().text_size(11.5).text_color(t.muted)
+          .child(`${c.author} · ${relativeTime(c.committedAt, now)}`)))
+      .child(div().flex_none().pt(2).text_size(11.5).text_color(t.muted).font_family(mono).child(c.short))));
+}
+
+const CHECK_ORDER = { failure: 0, pending: 1 };
+
+function checkIcon(state) {
+  const t = theme();
+  const [icon, color] = {
+    success: ["✓", t.ansi2],
+    failure: ["✕", t.ansi1],
+    pending: ["●", t.ansi3],
+  }[state] ?? ["–", t.muted];
+  return div().flex_none().w(14).text_color(color).child(icon);
+}
+
+// ログは Actions のジョブ（jobId と runId がある CheckRun）が失敗したときだけ開ける
+function hasLog(c) {
+  return c.kind === "run" && c.state === "failure" && c.jobId != null && c.runId != null;
+}
+
+// 失敗したジョブのログを開く・閉じる。取得したログはこの詳細を閉じるまで持つ
+function toggleLog(view, cx, check) {
+  const d = view.state.detail;
+  const id = check.jobId;
+  if (d.expanded.has(id)) {
+    d.expanded.delete(id);
+    return;
+  }
+  d.expanded.add(id);
+  const cached = d.logs.get(id);
+  if (cached && cached.phase !== "error") return;
+  d.logs.set(id, { phase: "loading", lines: [], message: "" });
+  cx.spawn(async (cx) => {
+    let r;
+    try {
+      // gh はエスケープシーケンスを含む出力を拒むので許可し、表示の前に色の指定を取り除く
+      r = await view.gh.run([...jobLogArgs({ repo: d.repo, jobId: id }), "--allow-escape-sequences"],
+        { timeout: LOG_TIMEOUT });
+    } catch (e) {
+      r = { state: "error", message: String(e?.message ?? e) };
+    }
+    if (view.state.detail !== d) return;
+    d.logs.set(id, r.state === "ok"
+      ? { phase: "ready", lines: tailLines(r.stdout.replace(ANSI, ""), LOG_LINES).split("\n"), message: "" }
+      : { phase: "error", lines: [], message: r.message || "Could not load the log." });
+    cx.notify();
+  });
+}
+
+function logArea(view, check) {
+  const t = theme();
+  const log = view.state.detail.logs.get(check.jobId);
+  const box = div().mx(12).mb(10);
+  if (!log || log.phase === "loading") {
+    return box.child(h_flex().gap(6).text_size(12).text_color(t.muted)
+      .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
+      .child("Loading log…"));
+  }
+  if (log.phase === "error") return box.text_size(12).text_color(t.ansi1).child(log.message);
+  return box.child(h_flex().id(`gh-prs-log-${check.jobId}`).max_h(320).overflow_scrollbar()
+    .px(10).py(8).rounded(6).bg(t.surface)
+    .child(v_flex().flex_none().font_family(String(settings().font_family)).text_size(11.5)
+      .line_height("16px").children(log.lines.map((l) => div().whitespace_nowrap().child(l === "" ? " " : l)))));
+}
+
+function checkRow(view, c, i, last) {
+  const t = theme();
+  const d = view.state.detail;
+  const row = h_flex().h(36).px(12).gap(10).items_center()
+    .child(checkIcon(c.state))
+    .child(div().flex_1().min_w(0).truncate().child(c.name));
+  if (c.kind === "status") {
+    return row.when(!last, (el) => el.border_b_1().border_color(t.border))
+      .when(Boolean(c.url), (el) => el.child(div().id(`gh-prs-check-link-${i}`).flex_none()
+        .text_size(11.5).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click(act(view, () => { exec("open", [c.url]).catch(() => {}); }))
+        .child("Details ↗")));
+  }
+  if (!hasLog(c)) return row.when(!last, (el) => el.border_b_1().border_color(t.border));
+  const open = d.expanded.has(c.jobId);
+  return v_flex().bg(t.raised).when(!last, (el) => el.border_b_1().border_color(t.border))
+    .child(row.id(`gh-prs-check-${c.jobId}`).cursor_pointer()
+      .on_click(act(view, (_e, cx) => toggleLog(view, cx, c)))
+      .child(div().flex_none().text_size(11).text_color(t.muted).child(open ? "▾" : "▸")))
+    .when(open, (el) => el.child(logArea(view, c)));
+}
+
+// 失敗、実行中、それ以外の順に並べる
+function renderChecks(view) {
+  const d = view.state.detail;
+  const t = theme();
+  const checks = [...d.pr.checks].sort((a, b) => (CHECK_ORDER[a.state] ?? 2) - (CHECK_ORDER[b.state] ?? 2));
+  if (checks.length === 0) return emptyNote("No checks.");
+  const runIds = failedRunIds(checks);
+  const rerun = (_e, cx) => runOp(view, cx, "rerun", async () => {
+    for (const runId of runIds) {
+      const r = await view.gh.run(rerunFailedArgs({ repo: d.repo, runId }));
+      if (r.state !== "ok") return r;
+    }
+    return { state: "ok" };
+  });
+  return v_flex().gap(10)
+    .when(runIds.length > 0, (el) => el.child(h_flex().justify_end()
+      .child(button("gh-prs-rerun", d.busy === "rerun" ? "Re-running…" : "Re-run failed jobs",
+        { h: 26, disabled: d.busy !== null, onClick: act(view, rerun) }))))
+    .child(v_flex().rounded(8).border_1().border_color(t.border).overflow_hidden()
+      .children(checks.map((c, i) => checkRow(view, c, i, i === checks.length - 1))));
+}
+
 function commentBar(view) {
   const t = theme();
   const d = view.state.detail;
@@ -247,6 +380,8 @@ export function renderDetail(view, cx) {
     .child(titleBlock(d.pr))
     .child(tabs(view))
     .child(v_flex().id("gh-prs-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14)
-      .when(view.state.detailTab === "overview", (el) => el.child(renderOverview(view, cx))))
+      .when(view.state.detailTab === "overview", (el) => el.child(renderOverview(view, cx)))
+      .when(view.state.detailTab === "commits", (el) => el.child(renderCommits(d.pr)))
+      .when(view.state.detailTab === "checks", (el) => el.child(renderChecks(view))))
     .child(footer(view));
 }

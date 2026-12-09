@@ -1,0 +1,193 @@
+{
+  "mine": {
+    "search": {
+      "issueCount": 2,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "number": 1,
+          "title": "Fixture PR 1",
+          "url": "https://github.com/example-org/widgets/pull/1",
+          "isDraft": false,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/widgets"
+          },
+          "author": {
+            "login": "octo-user"
+          },
+          "reviewDecision": "APPROVED",
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "SUCCESS"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "number": 2,
+          "title": "Fixture PR 2",
+          "url": "https://github.com/example-org/gears/pull/2",
+          "isDraft": true,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/gears"
+          },
+          "author": {
+            "login": "octo-user"
+          },
+          "reviewDecision": null,
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "ERROR"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "assigned": {
+    "search": {
+      "issueCount": 87,
+      "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "CUR1"
+      },
+      "nodes": [
+        {
+          "number": 3,
+          "title": "Fixture PR 3",
+          "url": "https://github.com/example-org/widgets/pull/3",
+          "isDraft": false,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/widgets"
+          },
+          "author": {
+            "login": "octo-user"
+          },
+          "reviewDecision": "REVIEW_REQUIRED",
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "EXPECTED"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "number": 4,
+          "title": "Fixture PR 4",
+          "url": "https://github.com/example-org/gears/pull/4",
+          "isDraft": false,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/gears"
+          },
+          "author": null,
+          "reviewDecision": null,
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "assignedPage2": {
+    "search": {
+      "issueCount": 87,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        null,
+        {
+          "number": 5,
+          "title": "Fixture PR 5",
+          "url": "https://github.com/example-org/gears/pull/5",
+          "isDraft": false,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/gears"
+          },
+          "author": {
+            "login": "octo-user"
+          },
+          "reviewDecision": "CHANGES_REQUESTED",
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "FAILURE"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "review": {
+    "search": {
+      "issueCount": 1,
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      },
+      "nodes": [
+        {
+          "number": 6,
+          "title": "Fixture PR 6",
+          "url": "https://github.com/example-org/widgets/pull/6",
+          "isDraft": false,
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "repository": {
+            "nameWithOwner": "example-org/widgets"
+          },
+          "author": {
+            "login": "octo-user"
+          },
+          "reviewDecision": null,
+          "commits": {
+            "nodes": [
+              {
+                "commit": {
+                  "statusCheckRollup": {
+                    "state": "PENDING"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

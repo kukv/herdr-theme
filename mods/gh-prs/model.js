@@ -77,4 +77,70 @@ export function registerPanel(list, id) {
   if (cur.includes(id)) return null;
   return [...cur, id];
 }
+
+export function mergePages(pages) {
+  const rows = pages.flatMap((p) => p.rows);
+  const count = pages.length ? pages[0].count : 0;
+  return { count, rows, truncated: rows.length < count };
+}
+
+export function repoOptions(lists) {
+  const set = new Set();
+  for (const l of Object.values(lists)) for (const r of l.rows) set.add(r.repo);
+  return [...set].sort();
+}
+
+export function filterByRepo(rows, repo) {
+  return repo === null ? rows : rows.filter((r) => r.repo === repo);
+}
+
+export function tabCounts(lists, repo) {
+  const out = {};
+  for (const [k, l] of Object.entries(lists)) out[k] = filterByRepo(l.rows, repo).length;
+  return out;
+}
+
+export function normalizeRepo(selected, options) {
+  return selected !== null && options.includes(selected) ? selected : null;
+}
 // --- end shared ---
+
+export const PR_TABS = [
+  { key: "mine", label: "Mine", qualifier: "author:@me" },
+  { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
+  { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
+];
+
+export function searchQuery(qualifier) {
+  return "is:pr is:open archived:false " + qualifier;
+}
+
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`;
+
+export const COUNT_QUERY = `query($q:String!){search(type: ISSUE, query: $q, first: 0){issueCount}}`;
+
+const CHECKS = {
+  SUCCESS: "success",
+  FAILURE: "failure",
+  ERROR: "failure",
+  PENDING: "pending",
+  EXPECTED: "pending",
+};
+
+export function parseSearchPage(data) {
+  const s = data.search;
+  const rows = s.nodes
+    .filter((n) => n)
+    .map((n) => ({
+      repo: n.repository.nameWithOwner,
+      number: n.number,
+      title: n.title,
+      url: n.url,
+      isDraft: n.isDraft,
+      updatedAt: n.updatedAt,
+      author: n.author?.login ?? "ghost",
+      reviewDecision: n.reviewDecision ?? null,
+      checks: CHECKS[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
+    }));
+  return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
+}

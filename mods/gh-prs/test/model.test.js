@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   ghCandidates,
   classifyGhError,
@@ -10,6 +11,16 @@ import {
   isPanelOpen,
   togglePanelCommands,
   registerPanel,
+  PR_TABS,
+  searchQuery,
+  LIST_QUERY,
+  COUNT_QUERY,
+  parseSearchPage,
+  mergePages,
+  repoOptions,
+  filterByRepo,
+  tabCounts,
+  normalizeRepo,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -111,4 +122,94 @@ test("registerPanel", () => {
   assert.deepEqual(registerPanel(undefined, "gh-prs"), ["files", "changes", "gh-prs"]);
   assert.deepEqual(registerPanel(["files"], "gh-prs"), ["files", "gh-prs"]);
   assert.equal(registerPanel(["files", "gh-prs"], "gh-prs"), null);
+});
+
+const fx = JSON.parse(readFileSync(new URL("./fixtures/search.json", import.meta.url), "utf8"));
+const W = "example-org/widgets";
+const G = "example-org/gears";
+const listsOf = () => ({
+  mine: mergePages([parseSearchPage(fx.mine)]),
+  assigned: mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]),
+  review: mergePages([parseSearchPage(fx.review)]),
+});
+
+test("PR_TABS", () =>
+  assert.deepEqual(PR_TABS, [
+    { key: "mine", label: "Mine", qualifier: "author:@me" },
+    { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
+    { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
+  ]));
+
+test("searchQuery", () =>
+  assert.equal(
+    searchQuery("review-requested:@me"),
+    "is:pr is:open archived:false review-requested:@me",
+  ));
+
+test("LIST_QUERY / COUNT_QUERY text", () => {
+  for (const s of ["$q", "$after", "first: 100", "pageInfo", "hasNextPage", "endCursor"]) {
+    assert.ok(LIST_QUERY.includes(s), s);
+  }
+  assert.ok(COUNT_QUERY.includes("$q:String!"));
+  assert.ok(COUNT_QUERY.includes("first: 0"));
+  assert.ok(COUNT_QUERY.includes("issueCount"));
+});
+
+test("parseSearchPage: rows, count, next", () => {
+  const a = parseSearchPage(fx.mine);
+  assert.equal(a.count, 2);
+  assert.equal(a.next, null);
+  assert.deepEqual(a.rows[0], {
+    repo: W,
+    number: 1,
+    title: "Fixture PR 1",
+    url: `https://github.com/${W}/pull/1`,
+    isDraft: false,
+    updatedAt: "2026-12-01T00:00:00Z",
+    author: "octo-user",
+    reviewDecision: "APPROVED",
+    checks: "success",
+  });
+  assert.equal(a.rows[1].checks, "failure");
+  assert.equal(a.rows[1].isDraft, true);
+  const b = parseSearchPage(fx.assigned);
+  assert.equal(b.count, 87);
+  assert.equal(b.next, "CUR1");
+  assert.equal(b.rows[0].checks, "pending");
+  assert.equal(b.rows[1].author, "ghost");
+  assert.equal(b.rows[1].checks, null);
+  assert.equal(parseSearchPage(fx.review).rows[0].checks, "pending");
+  const c = parseSearchPage(fx.assignedPage2);
+  assert.equal(c.next, null);
+  assert.equal(c.rows.length, 1);
+  assert.equal(c.rows[0].checks, "failure");
+});
+
+test("mergePages", () => {
+  const m = mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]);
+  assert.equal(m.count, 87);
+  assert.equal(m.rows.length, 3);
+  assert.equal(m.truncated, true);
+  assert.deepEqual(m.rows.map((r) => r.number), [3, 4, 5]);
+  assert.equal(mergePages([parseSearchPage(fx.mine)]).truncated, false);
+  assert.deepEqual(mergePages([]), { count: 0, rows: [], truncated: false });
+});
+
+test("repoOptions", () => assert.deepEqual(repoOptions(listsOf()), [G, W]));
+
+test("filterByRepo", () => {
+  const { mine } = listsOf();
+  assert.equal(filterByRepo(mine.rows, null), mine.rows);
+  assert.deepEqual(filterByRepo(mine.rows, W).map((r) => r.number), [1]);
+});
+
+test("tabCounts", () => {
+  assert.deepEqual(tabCounts(listsOf(), null), { mine: 2, assigned: 3, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), W), { mine: 1, assigned: 1, review: 1 });
+});
+
+test("normalizeRepo", () => {
+  assert.equal(normalizeRepo("gone/repo", ["a/b"]), null);
+  assert.equal(normalizeRepo("a/b", ["a/b"]), "a/b");
+  assert.equal(normalizeRepo(null, ["a/b"]), null);
 });

@@ -1,0 +1,4 @@
+mods/*/gpui-kit.d.ts
+mods/*/herdr.d.ts
+node_modules/
+mods/*/jsconfig.json

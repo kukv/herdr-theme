@@ -1,0 +1,892 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  ghCandidates,
+  classifyGhError,
+  graphqlArgs,
+  fetchLists,
+  parseCommand,
+  relativeTime,
+  avatarColor,
+  tintBg,
+  findNode,
+  isPanelOpen,
+  togglePanelCommands,
+  registerPanel,
+  PR_TABS,
+  searchQuery,
+  LIST_QUERY,
+  COUNT_QUERY,
+  parseSearchPage,
+  mergePages,
+  repoOptions,
+  filterByRepo,
+  tabCounts,
+  repoCounts,
+  checkBadge,
+  rowBadge,
+  matchRepos,
+  updatedLabel,
+  normalizeRepo,
+  splitRepo,
+  PR_DETAIL_QUERY,
+  parsePrDetail,
+  failedRunIds,
+  formatDuration,
+  checkTotals,
+  groupCommitsByDate,
+  mergeBlockers,
+  mergeBlocked,
+  hunkTail,
+  tailLines,
+  stripAnsi,
+  mergeArgs,
+  closeArgs,
+  commentArgs,
+  replyThreadMutation,
+  resolveThreadMutation,
+  rerunFailedArgs,
+  jobLogArgs,
+  quote,
+  parseRemote,
+  parseRemotes,
+  parseWorktreeList,
+  fetchArgs,
+  forkBranchName,
+  worktreePlan,
+  fetchErrorLine,
+} from "../model.js";
+
+const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
+const tree = (hidden, active) => ({
+  id: "root",
+  children: [
+    { id: "main", children: [] },
+    { id: "panel", hidden, children: [body(active, [{ id: "files" }, { id: "gh-prs" }])] },
+  ],
+});
+const closedTree = tree(true, "files");
+const filesOpenTree = tree(false, "files");
+const selfOpenTree = tree(false, "gh-prs");
+
+test("ghCandidates", () =>
+  assert.deepEqual(ghCandidates("/h"), [
+    "/opt/homebrew/bin/gh",
+    "/usr/local/bin/gh",
+    "/h/.local/share/mise/shims/gh",
+    "/h/.local/bin/gh",
+    "/usr/bin/gh",
+  ]));
+
+test("classifyGhError", () => {
+  assert.equal(classifyGhError({ code: 0, stdout: "{}", stderr: "" }), "ok");
+  assert.equal(
+    classifyGhError({ code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login" }),
+    "not-logged-in",
+  );
+  assert.equal(classifyGhError({ code: 1, stdout: "", stderr: "HTTP 502" }), "error");
+});
+
+test("graphqlArgs", () =>
+  assert.deepEqual(graphqlArgs("query{x}", { q: "is:pr", n: 3 }), [
+    "api", "graphql", "-f", "query=query{x}", "-f", "q=is:pr", "-F", "n=3",
+  ]));
+
+test("parseCommand", () => {
+  assert.deepEqual(parseCommand("refresh"), { kind: "refresh" });
+  assert.deepEqual(parseCommand("open:example-org/widgets#12"), { kind: "open", repo: "example-org/widgets", number: 12 });
+  assert.deepEqual(parseCommand("tab:review"), { kind: "tab", name: "review" });
+  assert.deepEqual(parseCommand("back"), { kind: "back" });
+  assert.equal(parseCommand("open:nope"), null);
+  assert.equal(parseCommand("rm -rf"), null);
+});
+
+test("parseCommand rejects malformed input", () => {
+  assert.equal(parseCommand("tab:"), null);
+  assert.equal(parseCommand("open:example-org/widgets#0"), null);
+  assert.equal(parseCommand("open:example-org/widgets#-1"), null);
+  assert.equal(parseCommand("open:example-org/widgets#1.5"), null);
+  assert.equal(parseCommand("open:example-org/widgets#abc"), null);
+  assert.equal(parseCommand("open:/widgets#1"), null);
+  assert.equal(parseCommand("open:example-org/#1"), null);
+  assert.equal(parseCommand("open:a/b/c#1"), null);
+  assert.equal(parseCommand("bogus:x"), null);
+  assert.equal(parseCommand(""), null);
+});
+
+test("relativeTime", () => {
+  const now = Date.parse("2026-01-02T00:00:00Z");
+  assert.equal(relativeTime("2026-01-01T23:59:30Z", now), "now");
+  assert.equal(relativeTime("2026-01-01T23:15:00Z", now), "45m");
+  assert.equal(relativeTime("2026-01-01T21:00:00Z", now), "3h");
+  assert.equal(relativeTime("2025-12-30T00:00:00Z", now), "3d");
+  assert.equal(relativeTime("2025-12-26T00:00:01Z", now), "6d");
+  assert.equal(relativeTime("2025-12-26T00:00:00Z", now), "1w");
+  assert.equal(relativeTime("2025-12-19T00:00:00Z", now), "2w");
+  assert.equal(relativeTime("2025-10-01T00:00:00Z", now), "13w");
+});
+
+test("avatarColor: one of the design's avatar colors, stable per login", () => {
+  const palette = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+  for (const login of ["octo-user", "octo-two", "reviewer-a", "reviewer-b", "ghost", ""]) {
+    assert.ok(palette.includes(avatarColor(login)), login);
+    assert.equal(avatarColor(login), avatarColor(login));
+  }
+  const used = new Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(avatarColor));
+  assert.equal(used.size, 3);
+});
+
+test("tintBg: #rrggbbaa with a padded alpha byte", () => {
+  assert.equal(tintBg("#6fcf8a", 0.14), "#6fcf8a24");
+  assert.equal(tintBg("#f2777a", 0.06), "#f2777a0f");
+  assert.equal(tintBg("d73a4a", 0.12), "#d73a4a1f");
+  assert.equal(tintBg("#abc", 1), "#aabbccff");
+  assert.equal(tintBg("#e5c07bff", 0.1), "#e5c07b1a");
+  assert.equal(tintBg("#E5C07B", 0), "#e5c07b00");
+});
+
+test("findNode searches depth-first", () => {
+  assert.equal(findNode(filesOpenTree, "panel-body").id, "panel-body");
+  assert.equal(findNode(filesOpenTree, "gh-prs").id, "gh-prs");
+  assert.equal(findNode(filesOpenTree, "nope"), null);
+});
+
+test("isPanelOpen", () => {
+  assert.equal(isPanelOpen(closedTree, "gh-prs"), false);
+  assert.equal(isPanelOpen(filesOpenTree, "gh-prs"), false);
+  assert.equal(isPanelOpen(selfOpenTree, "gh-prs"), true);
+  assert.equal(isPanelOpen(tree(true, "gh-prs"), "gh-prs"), false);
+  assert.equal(isPanelOpen({ id: "root", children: [] }, "gh-prs"), false);
+});
+
+test("togglePanelCommands opens when hidden", () =>
+  assert.deepEqual(togglePanelCommands(closedTree, "gh-prs"), [
+    ["layout.select", { stack: "panel-body", child: "gh-prs" }],
+    ["layout.show", { id: "panel" }],
+  ]));
+test("togglePanelCommands switches when another child active", () =>
+  assert.deepEqual(togglePanelCommands(filesOpenTree, "gh-prs"), [
+    ["layout.select", { stack: "panel-body", child: "gh-prs" }],
+    ["layout.show", { id: "panel" }],
+  ]));
+test("togglePanelCommands closes when self active", () =>
+  assert.deepEqual(togglePanelCommands(selfOpenTree, "gh-prs"), [["layout.hide", { id: "panel" }]]));
+test("togglePanelCommands without panel-body", () =>
+  assert.deepEqual(togglePanelCommands({ id: "root", children: [] }, "gh-prs"), []));
+
+test("registerPanel", () => {
+  assert.deepEqual(registerPanel(null, "gh-prs"), ["files", "changes", "gh-prs"]);
+  assert.deepEqual(registerPanel(undefined, "gh-prs"), ["files", "changes", "gh-prs"]);
+  assert.deepEqual(registerPanel(["files"], "gh-prs"), ["files", "gh-prs"]);
+  assert.equal(registerPanel(["files", "gh-prs"], "gh-prs"), null);
+});
+
+const fx = JSON.parse(readFileSync(new URL("./fixtures/search.json", import.meta.url), "utf8"));
+const W = "example-org/widgets";
+const G = "example-org/gears";
+const listsOf = () => ({
+  mine: mergePages([parseSearchPage(fx.mine)]),
+  assigned: mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]),
+  review: mergePages([parseSearchPage(fx.review)]),
+});
+
+test("PR_TABS", () =>
+  assert.deepEqual(PR_TABS, [
+    { key: "mine", label: "Mine", qualifier: "author:@me" },
+    { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
+    { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
+  ]));
+
+test("searchQuery", () =>
+  assert.equal(
+    searchQuery("review-requested:@me"),
+    "is:pr is:open archived:false review-requested:@me",
+  ));
+
+test("LIST_QUERY / COUNT_QUERY text", () => {
+  for (const s of ["$q", "$after", "first: 100", "pageInfo", "hasNextPage", "endCursor"]) {
+    assert.ok(LIST_QUERY.includes(s), s);
+  }
+  assert.ok(COUNT_QUERY.includes("$q:String!"));
+  assert.ok(COUNT_QUERY.includes("first: 0"));
+  assert.ok(COUNT_QUERY.includes("issueCount"));
+});
+
+test("parseSearchPage: rows, count, next", () => {
+  const a = parseSearchPage(fx.mine);
+  assert.equal(a.count, 2);
+  assert.equal(a.next, null);
+  assert.deepEqual(a.rows[0], {
+    repo: W,
+    number: 1,
+    title: "Fixture PR 1",
+    url: `https://github.com/${W}/pull/1`,
+    isDraft: false,
+    updatedAt: "2026-12-01T00:00:00Z",
+    author: "octo-user",
+    reviewDecision: "APPROVED",
+    checks: "success",
+    checkSummary: { passed: 6, failed: 0, pending: 0, total: 6 },
+  });
+  assert.equal(a.rows[1].checks, "failure");
+  assert.equal(a.rows[1].isDraft, true);
+  const b = parseSearchPage(fx.assigned);
+  assert.equal(b.count, 87);
+  assert.equal(b.next, "CUR1");
+  assert.equal(b.rows[0].checks, "pending");
+  assert.equal(b.rows[1].author, "ghost");
+  assert.equal(b.rows[1].checks, null);
+  assert.equal(parseSearchPage(fx.review).rows[0].checks, "pending");
+  const c = parseSearchPage(fx.assignedPage2);
+  assert.equal(c.next, null);
+  assert.equal(c.rows.length, 1);
+  assert.equal(c.rows[0].checks, "failure");
+});
+
+test("parseSearchPage: checkSummary from the rollup counts", () => {
+  const a = parseSearchPage(fx.mine);
+  assert.deepEqual(a.rows[1].checkSummary, { passed: 3, failed: 2, pending: 0, total: 5 });
+  const b = parseSearchPage(fx.assigned);
+  assert.deepEqual(b.rows[0].checkSummary, { passed: 1, failed: 0, pending: 3, total: 4 });
+  assert.equal(b.rows[1].checkSummary, null);
+  assert.equal(parseSearchPage(fx.review).rows[0].checkSummary, null);
+});
+
+test("LIST_QUERY asks for the rollup counts", () => {
+  assert.ok(
+    LIST_QUERY.includes("statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}"),
+  );
+});
+
+test("mergePages", () => {
+  const m = mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]);
+  assert.equal(m.count, 87);
+  assert.equal(m.rows.length, 3);
+  assert.equal(m.truncated, true);
+  assert.deepEqual(m.rows.map((r) => r.number), [3, 4, 5]);
+  assert.equal(mergePages([parseSearchPage(fx.mine)]).truncated, false);
+  assert.deepEqual(mergePages([]), { count: 0, rows: [], truncated: false });
+});
+
+test("repoOptions", () => assert.deepEqual(repoOptions(listsOf()), [G, W]));
+
+test("filterByRepo", () => {
+  const { mine } = listsOf();
+  assert.equal(filterByRepo(mine.rows, null), mine.rows);
+  assert.deepEqual(filterByRepo(mine.rows, W).map((r) => r.number), [1]);
+});
+
+test("tabCounts", () => {
+  assert.deepEqual(tabCounts(listsOf(), null), { mine: 2, assigned: 3, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), W), { mine: 1, assigned: 1, review: 1 });
+});
+
+test("repoCounts: rows of every tab, per repo", () =>
+  assert.deepEqual(repoCounts(listsOf()), { [W]: 3, [G]: 3 }));
+
+test("repoCounts: a PR or issue in two tabs counts once", () => {
+  const row = (repo, number) => ({ repo, number });
+  const lists = {
+    a: { rows: [row(W, 1), row(W, 2)] },
+    b: { rows: [row(W, 1), row(G, 1)] },
+  };
+  assert.deepEqual(repoCounts(lists), { [W]: 2, [G]: 1 });
+});
+
+test("matchRepos: case-insensitive substring, blank keeps all", () => {
+  assert.deepEqual(matchRepos([G, W], ""), [G, W]);
+  assert.deepEqual(matchRepos([G, W], "  "), [G, W]);
+  assert.deepEqual(matchRepos([G, W], "WID"), [W]);
+  assert.deepEqual(matchRepos([G, W], "nothing"), []);
+});
+
+test("updatedLabel", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  assert.equal(updatedLabel("2026-12-09T11:59:30Z", now), "Updated just now");
+  assert.equal(updatedLabel("2026-12-09T11:59:00Z", now), "Updated 1m ago");
+  assert.equal(updatedLabel("2026-12-09T10:00:00Z", now), "Updated 2h ago");
+});
+
+test("normalizeRepo", () => {
+  assert.equal(normalizeRepo("gone/repo", ["a/b"]), null);
+  assert.equal(normalizeRepo("a/b", ["a/b"]), "a/b");
+  assert.equal(normalizeRepo(null, ["a/b"]), null);
+});
+
+const dx = JSON.parse(readFileSync(new URL("./fixtures/pr-detail.json", import.meta.url), "utf8"));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const detail = (mut) => {
+  const d = clone(dx);
+  if (mut) mut(d.repository, d.repository.pullRequest);
+  return parsePrDetail(d, "example-org/widgets");
+};
+const setNodes = (nodes) => (r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = nodes);
+
+test("splitRepo", () => assert.deepEqual(splitRepo("example-org/widgets"), { owner: "example-org", name: "widgets" }));
+
+test("PR_DETAIL_QUERY has required fields", () => {
+  for (const s of [
+    "viewerPermission", "isCrossRepository", "headRepositoryOwner", "reviewThreads", "statusCheckRollup", "$number:Int!",
+    "additions", "deletions", "mergeStateStatus", "commits(last:100){totalCount", "diffHunk", "startedAt", "completedAt",
+  ])
+    assert.ok(PR_DETAIL_QUERY.includes(s), s);
+  assert.ok(!PR_DETAIL_QUERY.includes("viewerCanMergeAsAdmin"));
+});
+
+test("parsePrDetail size, commit count and merge state", () => {
+  const d = detail();
+  assert.equal(d.additions, 412);
+  assert.equal(d.deletions, 18);
+  assert.equal(d.commitCount, 1);
+  assert.equal(d.mergeStateStatus, "BLOCKED");
+  assert.equal(detail((r, pr) => (pr.commits.totalCount = 57)).commitCount, 57);
+});
+
+test("canAdmin follows viewerPermission", () => {
+  assert.equal(detail().canAdmin, true);
+  assert.equal(detail((r) => (r.viewerPermission = "WRITE")).canAdmin, false);
+  assert.equal(detail((r) => (r.viewerPermission = "MAINTAIN")).canAdmin, false);
+  assert.equal(detail((r) => (r.viewerPermission = null)).canAdmin, false);
+});
+
+test("parsePrDetail basics", () => {
+  const d = detail();
+  assert.equal(d.id, "PR_example1");
+  assert.equal(d.repo, "example-org/widgets");
+  assert.equal(d.number, 42);
+  assert.equal(d.author, "octo-user");
+  assert.equal(d.canAdmin, true);
+  assert.equal(d.isCrossRepository, true);
+  assert.equal(d.headOwner, "fork-user");
+  assert.deepEqual(d.labels, [{ name: "enhancement", color: "a2eeef" }]);
+  assert.deepEqual(d.status, { checks: "failing", review: "changes_requested", conflicts: "clean" });
+  assert.equal(d.body, "Adds a cache.");
+});
+
+test("parsePrDetail state", () => {
+  assert.equal(detail().state, "OPEN");
+  assert.equal(detail((r, pr) => { pr.state = "MERGED"; }).state, "MERGED");
+  assert.equal(detail((r, pr) => { pr.state = "CLOSED"; }).state, "CLOSED");
+});
+
+test("parsePrDetail headOwner null and not cross-repo", () => {
+  const d = detail((r, pr) => {
+    pr.isCrossRepository = false;
+    pr.headRepositoryOwner = null;
+  });
+  assert.equal(d.isCrossRepository, false);
+  assert.equal(d.headOwner, null);
+});
+
+test("mergeMethods order", () => {
+  assert.deepEqual(detail().mergeMethods, ["squash", "merge", "rebase"]);
+  assert.deepEqual(
+    detail((r) => {
+      r.squashMergeAllowed = false;
+      r.mergeCommitAllowed = false;
+    }).mergeMethods,
+    ["rebase"],
+  );
+});
+
+test("status mappings", () => {
+  assert.equal(detail((r, pr) => (pr.mergeable = "CONFLICTING")).status.conflicts, "conflicting");
+  assert.equal(detail((r, pr) => (pr.mergeable = "UNKNOWN")).status.conflicts, "unknown");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = null)).status.review, "none");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = "APPROVED")).status.review, "approved");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = "REVIEW_REQUIRED")).status.review, "review_required");
+  const roll = (state) => (r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup.state = state);
+  assert.equal(detail(roll("SUCCESS")).status.checks, "passing");
+  assert.equal(detail(roll("ERROR")).status.checks, "failing");
+  assert.equal(detail(roll("EXPECTED")).status.checks, "pending");
+  assert.equal(detail((r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup = null)).status.checks, "none");
+});
+
+test("body and author fallbacks", () => {
+  const d = detail((r, pr) => {
+    pr.body = "";
+    pr.author = null;
+  });
+  assert.equal(d.body, "No description provided.");
+  assert.equal(d.author, "ghost");
+});
+
+test("reviewers merge", () => {
+  assert.deepEqual(detail().reviewers, [
+    { login: "reviewer-a", state: "CHANGES_REQUESTED" },
+    { login: "reviewer-c", state: "APPROVED" },
+    { login: "ghost", state: "COMMENTED" },
+    { login: "reviewer-b", state: "PENDING" },
+    { login: "team:core-team", state: "PENDING" },
+  ]);
+});
+
+test("checks mapping", () => {
+  const c = detail().checks;
+  assert.deepEqual(c[0], { kind: "run", name: "build", state: "failure", url: "https://github.com/example-org/widgets/actions/runs/900/job/1001", jobId: 1001, runId: 900, duration: "1m 12s" });
+  assert.equal(c[1].duration, null);
+  assert.equal(c[2].duration, "32s");
+  assert.equal(c[3].duration, null);
+  assert.equal(c[1].state, "failure");
+  assert.equal(c[2].state, "success");
+  assert.equal(c[3].state, "pending");
+  assert.deepEqual(c[4], { kind: "status", name: "ci/legacy", state: "failure", url: "https://ci.example.com/legacy/1", jobId: null, runId: null, duration: null });
+});
+
+test("check conclusion mapping", () => {
+  const conc = (conclusion) =>
+    detail(setNodes([{ __typename: "CheckRun", name: "x", status: "COMPLETED", conclusion, detailsUrl: "u", databaseId: null, checkSuite: null }])).checks[0];
+  assert.equal(conc("NEUTRAL").state, "neutral");
+  assert.equal(conc("SKIPPED").state, "skipped");
+  for (const k of ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"]) assert.equal(conc(k).state, "failure");
+  assert.equal(conc("STALE").state, "neutral");
+  assert.equal(conc("SUCCESS").jobId, null);
+  assert.equal(conc("SUCCESS").runId, null);
+});
+
+test("StatusContext state mapping", () => {
+  const st = (state) => detail(setNodes([{ __typename: "StatusContext", context: "c", state, targetUrl: "u" }])).checks[0].state;
+  assert.equal(st("SUCCESS"), "success");
+  assert.equal(st("FAILURE"), "failure");
+  assert.equal(st("PENDING"), "pending");
+  assert.equal(st("EXPECTED"), "pending");
+});
+
+test("no rollup gives no checks", () => {
+  assert.deepEqual(detail((r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup = null)).checks, []);
+});
+
+test("commits", () => {
+  const d = detail((r, pr) => {
+    pr.commits.nodes.push({ commit: { oid: "abcdef1234567", messageHeadline: "Second", committedDate: "2026-01-05T00:00:00Z", author: { name: "No Login", user: null }, statusCheckRollup: null } });
+    pr.commits.nodes.push({ commit: { oid: "fedcba9876543", messageHeadline: "Third", committedDate: "2026-01-06T00:00:00Z", author: null, statusCheckRollup: null } });
+  });
+  assert.deepEqual(d.commits[0], { oid: "0123456789abcdef0123456789abcdef01234567", short: "0123456", headline: "Add cache", author: "octo-user", committedAt: "2026-01-01T00:00:00Z" });
+  assert.equal(d.commits[1].author, "No Login");
+  assert.equal(d.commits[2].author, "ghost");
+  assert.deepEqual(d.checks, []);
+});
+
+test("threads and comments", () => {
+  const d = detail();
+  assert.deepEqual(d.threads[0], {
+    id: "RT_1",
+    resolved: false,
+    path: "src/cache.js",
+    line: 10,
+    diffHunk: "@@ -1,3 +1,4 @@\n const a = 1;\n+const cache = {};",
+    comments: [
+      { author: "reviewer-a", body: "Why not a Map?", createdAt: "2026-01-02T00:00:00Z" },
+      { author: "ghost", body: "Reply from deleted user", createdAt: "2026-01-02T01:00:00Z" },
+    ],
+  });
+  assert.equal(d.threads[1].resolved, true);
+  assert.equal(d.threads[1].line, null);
+  assert.equal(d.threads[1].diffHunk, null);
+  assert.deepEqual(d.comments, [
+    { author: "reviewer-c", body: "Looks good overall.", createdAt: "2026-01-04T00:00:00Z", url: "https://github.com/example-org/widgets/pull/42#issuecomment-1" },
+  ]);
+});
+
+test("failedRunIds", () => {
+  assert.deepEqual(failedRunIds(detail().checks), [900]);
+  assert.deepEqual(
+    failedRunIds([
+      { kind: "status", state: "failure", runId: null },
+      { kind: "run", state: "success", runId: 5 },
+      { kind: "run", state: "failure", runId: null },
+      { kind: "run", state: "failure", runId: 7 },
+      { kind: "run", state: "failure", runId: 3 },
+      { kind: "run", state: "failure", runId: 7 },
+    ]),
+    [7, 3],
+  );
+});
+
+test("formatDuration", () => {
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:32Z"), "32s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:09Z"), "9s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:01:12Z"), "1m 12s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:02:00Z"), "2m 0s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T01:05:30Z"), "1h 5m");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), "0s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", null), null);
+  assert.equal(formatDuration(null, "2026-01-01T00:00:00Z"), null);
+  assert.equal(formatDuration(undefined, undefined), null);
+});
+
+test("checkTotals counts skipped and neutral as passed", () => {
+  assert.deepEqual(checkTotals(detail().checks), { passed: 1, failed: 3, pending: 1, total: 5 });
+  assert.deepEqual(
+    checkTotals(["success", "skipped", "neutral", "failure", "pending", "success"].map((state) => ({ state }))),
+    { passed: 4, failed: 1, pending: 1, total: 6 },
+  );
+  assert.deepEqual(checkTotals([]), { passed: 0, failed: 0, pending: 0, total: 0 });
+});
+
+test("groupCommitsByDate: oldest first, Mon D headings, input order kept", () => {
+  const c = (oid, committedAt) => ({ oid, committedAt });
+  const commits = [
+    c("a", "2026-12-07T12:00:00Z"),
+    c("b", "2026-12-08T10:00:00Z"),
+    c("c", "2026-12-08T13:00:00Z"),
+    c("d", "2026-01-03T12:00:00Z"),
+  ];
+  assert.deepEqual(groupCommitsByDate(commits), [
+    { date: "Dec 7", commits: [commits[0]] },
+    { date: "Dec 8", commits: [commits[1], commits[2]] },
+    { date: "Jan 3", commits: [commits[3]] },
+  ]);
+  assert.deepEqual(groupCommitsByDate([]), []);
+});
+
+test("mergeBlockers: the sentence for the force-merge warning", () => {
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "review_required", conflicts: "clean" }, 1),
+    "The failing check and the missing review will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "approved", conflicts: "clean" }, 2),
+    "The failing checks will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "pending", review: "changes_requested", conflicts: "clean" }, 0),
+    "The pending checks and the requested changes will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "none", review: "review_required", conflicts: "conflicting" }, 0),
+    "The missing review will be skipped.",
+  );
+  assert.equal(mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0), null);
+  assert.equal(mergeBlockers({ checks: "passing", review: "none", conflicts: "unknown" }, 0), null);
+});
+
+test("mergeBlockers: an out-of-date branch (BEHIND) is part of the sentence", () => {
+  assert.equal(
+    mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0, "BEHIND"),
+    "The out-of-date branch will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "review_required", conflicts: "clean" }, 1, "BEHIND"),
+    "The failing check and the missing review and the out-of-date branch will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0, "BLOCKED"),
+    null,
+  );
+});
+
+test("mergeBlocked: requirements unmet for BLOCKED, BEHIND and DIRTY only", () => {
+  for (const s of ["BLOCKED", "BEHIND", "DIRTY"]) assert.equal(mergeBlocked(s), true, s);
+  for (const s of ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "DRAFT", null]) assert.equal(mergeBlocked(s), false, String(s));
+});
+
+test("hunkTail: the last lines of a diff hunk without the @@ header or the diff marker", () => {
+  const hunk = "@@ -1,5 +1,6 @@\n context\n-old line\n+const a = 1\n+  const b = 2\n end";
+  assert.deepEqual(hunkTail(hunk, 4), ["old line", "const a = 1", "  const b = 2", "end"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+only", 4), ["only"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@", 4), []);
+  assert.deepEqual(hunkTail(null, 4), []);
+});
+
+test("hunkTail: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
+  const hunk = "@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n\\ No newline at end of file\n";
+  assert.deepEqual(hunkTail(hunk, 4), ["a", "", "b", "c"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+x\n\\ No newline at end of file", 4), ["x"]);
+});
+
+test("stripAnsi", () => {
+  assert.equal(stripAnsi("\x1b[31mFAIL\x1b[0m ok"), "FAIL ok");
+  assert.equal(stripAnsi("\x1b[1;32mpass\x1b[m\x1b[2K\x1b[?25h done"), "pass done");
+  assert.equal(stripAnsi("plain text\nline 2"), "plain text\nline 2");
+});
+
+test("tailLines", () => {
+  assert.equal(tailLines("a\nb\nc\n", 2), "b\nc");
+  assert.equal(tailLines("a\nb", 5), "a\nb");
+});
+
+const R = "example-org/widgets";
+
+test("mergeArgs", () => {
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "squash", admin: false }), [
+    "pr", "merge", "12", "-R", R, "--squash",
+  ]);
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "rebase", admin: true }), [
+    "pr", "merge", "12", "-R", R, "--rebase", "--admin",
+  ]);
+  assert.deepEqual(mergeArgs({ repo: R, number: 12, method: "merge" }), [
+    "pr", "merge", "12", "-R", R, "--merge",
+  ]);
+  assert.throws(() => mergeArgs({ repo: R, number: 12, method: "force" }), Error);
+});
+
+test("closeArgs", () => {
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: "" }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: "  \n " }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12 }), ["pr", "close", "12", "-R", R]);
+  assert.deepEqual(closeArgs({ repo: R, number: 12, comment: " bye " }), [
+    "pr", "close", "12", "-R", R, "--comment", " bye ",
+  ]);
+});
+
+test("commentArgs passes a dash-leading body as its own element after --body", () => {
+  assert.deepEqual(commentArgs({ repo: R, number: 12, body: "hi" }), [
+    "pr", "comment", "12", "-R", R, "--body", "hi",
+  ]);
+  const a = commentArgs({ repo: R, number: 12, body: "--admin -x" });
+  assert.equal(a[a.length - 2], "--body");
+  assert.equal(a[a.length - 1], "--admin -x");
+});
+
+test("replyThreadMutation", () => {
+  const m = replyThreadMutation("T_1", "-- hi \"q\"");
+  assert.deepEqual(m.vars, { threadId: "T_1", body: "-- hi \"q\"" });
+  assert.ok(m.query.includes("addPullRequestReviewThreadReply"));
+  assert.ok(m.query.includes("$threadId"));
+  assert.ok(!m.query.includes("hi"));
+});
+
+test("resolveThreadMutation", () => {
+  const m = resolveThreadMutation("T_1");
+  assert.deepEqual(m.vars, { threadId: "T_1" });
+  assert.ok(m.query.includes("resolveReviewThread"));
+  assert.ok(m.query.includes("$threadId"));
+});
+
+test("rerunFailedArgs / jobLogArgs", () => {
+  assert.deepEqual(rerunFailedArgs({ repo: R, runId: 987 }), ["run", "rerun", "987", "--failed", "-R", R]);
+  assert.deepEqual(jobLogArgs({ repo: R, jobId: 555 }), [
+    "api", "repos/example-org/widgets/actions/jobs/555/logs", "--allow-escape-sequences",
+  ]);
+});
+
+test("quote", () => {
+  assert.equal(quote("a\nb"), "> a\n> b\n\n");
+  assert.equal(quote("a\n"), "> a\n\n");
+});
+
+test("parseRemote", () => {
+  assert.equal(parseRemote("https://github.com/example-org/widgets"), "example-org/widgets");
+  assert.equal(parseRemote("https://github.com/example-org/widgets.git"), "example-org/widgets");
+  assert.equal(parseRemote("https://github.com/example-org/widgets/"), "example-org/widgets");
+  assert.equal(parseRemote("git@github.com:example-org/widgets.git"), "example-org/widgets");
+  assert.equal(parseRemote("ssh://git@github.com/Example-Org/Widgets.git"), "Example-Org/Widgets");
+  assert.equal(parseRemote("ssh://git@github.com/example-org/widgets"), "example-org/widgets");
+  assert.equal(parseRemote("https://gitlab.com/example-org/widgets.git"), null);
+  assert.equal(parseRemote("git@gitlab.com:example-org/widgets.git"), null);
+  assert.equal(parseRemote("not a url"), null);
+  assert.equal(parseRemote("https://github.com/only-owner"), null);
+});
+
+test("parseRemotes uses fetch lines only and skips unparseable", () => {
+  const out = [
+    "origin\tgit@github.com:example-org/widgets.git (fetch)",
+    "origin\tgit@github.com:example-org/widgets.git (push)",
+    "gl\thttps://gitlab.com/example-org/widgets.git (fetch)",
+    "octo\thttps://github.com/octo-user/widgets (fetch)",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseRemotes(out), [
+    { name: "origin", repo: "example-org/widgets" },
+    { name: "octo", repo: "octo-user/widgets" },
+  ]);
+});
+
+test("parseWorktreeList", () => {
+  const out = [
+    "worktree /work/widgets",
+    "HEAD aaaa",
+    "branch refs/heads/main",
+    "",
+    "worktree /work/widgets-feature",
+    "HEAD bbbb",
+    "branch refs/heads/feature/x",
+    "",
+    "worktree /work/widgets-detached",
+    "HEAD cccc",
+    "detached",
+    "",
+    "worktree /work/widgets-bare",
+    "bare",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseWorktreeList(out), [
+    { path: "/work/widgets", branch: "main" },
+    { path: "/work/widgets-feature", branch: "feature/x" },
+    { path: "/work/widgets-detached", branch: null },
+    { path: "/work/widgets-bare", branch: null },
+  ]);
+});
+
+test("fetchArgs / forkBranchName", () => {
+  assert.deepEqual(fetchArgs("origin", 12, "feature-x"), ["fetch", "origin", "pull/12/head:feature-x"]);
+  assert.ok(!fetchArgs("origin", 12, "feature-x")[2].startsWith("+"));
+  assert.equal(forkBranchName(12), "pr-12");
+});
+
+const repoClone = {
+  spaceId: "sp-main",
+  folder: "/work/widgets",
+  remotes: [{ name: "upstream", repo: "example-org/widgets" }],
+  worktrees: [{ path: "/work/widgets", branch: "main" }],
+};
+const planBase = {
+  prRepo: "example-org/widgets",
+  number: 12,
+  branch: "feature-x",
+  isCrossRepository: false,
+  headOwner: "example-org",
+  clones: [repoClone],
+  spaces: [{ id: "sp-main", folder: "/work/widgets", cwds: ["/work/widgets"] }],
+};
+
+test("worktreePlan: goto when a space is under the worktree path", () => {
+  const input = {
+    ...planBase,
+    clones: [{ ...repoClone, worktrees: [...repoClone.worktrees, { path: "/work/widgets-fx", branch: "feature-x" }] }],
+    spaces: [...planBase.spaces, { id: "sp-fx", folder: "/elsewhere", cwds: ["/work/widgets-fx/src"] }],
+  };
+  assert.deepEqual(worktreePlan(input), { kind: "goto", spaceId: "sp-fx" });
+});
+
+test("worktreePlan: open a new space on the worktree when it exists but no space shows it", () => {
+  const input = {
+    ...planBase,
+    clones: [{ ...repoClone, worktrees: [...repoClone.worktrees, { path: "/work/widgets-fx", branch: "feature-x" }] }],
+  };
+  assert.deepEqual(worktreePlan(input), { kind: "open", folder: "/work/widgets-fx" });
+});
+
+test("worktreePlan: dialog with fetch when no worktree", () => {
+  assert.deepEqual(worktreePlan(planBase), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:feature-x"],
+  });
+});
+
+test("worktreePlan: missing when no clone has the repo", () => {
+  assert.deepEqual(worktreePlan({ ...planBase, prRepo: "example-org/other" }), { kind: "missing" });
+});
+
+test("worktreePlan: repo match ignores case", () => {
+  const input = { ...planBase, prRepo: "Example-Org/Widgets" };
+  assert.deepEqual(worktreePlan(input), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:feature-x"],
+  });
+});
+
+test("worktreePlan: fork PR on main does not goto main checkout", () => {
+  const input = { ...planBase, branch: "main", isCrossRepository: true, headOwner: "octo-user" };
+  assert.deepEqual(worktreePlan(input), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "pr-12",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:pr-12"],
+  });
+});
+
+test("fetchErrorLine: picks the rejection line over the From line", () => {
+  const stderr = "From github.com:example-org/widgets\n ! [rejected]        refs/pull/12/head -> feature-x  (non-fast-forward)\n";
+  assert.equal(fetchErrorLine(stderr), "! [rejected]        refs/pull/12/head -> feature-x  (non-fast-forward)");
+});
+
+test("fetchErrorLine: picks a fatal line", () => {
+  assert.equal(fetchErrorLine("fatal: couldn't find remote ref pull/9/head\n"),
+    "fatal: couldn't find remote ref pull/9/head");
+});
+
+test("fetchErrorLine: falls back to the last non-empty line, then a fixed message", () => {
+  assert.equal(fetchErrorLine("first\nsecond\n\n"), "second");
+  assert.equal(fetchErrorLine(""), "git fetch failed");
+});
+
+test("graphqlArgs skips null and undefined vars", () =>
+  assert.deepEqual(graphqlArgs("query{x}", { q: "is:pr", after: null, x: undefined }), [
+    "api", "graphql", "-f", "query=query{x}", "-f", "q=is:pr",
+  ]));
+
+// fetchLists 用の偽の gh。呼び出しを記録し、script が返す結果を返す
+function fakeGh(script) {
+  const calls = [];
+  return {
+    calls,
+    graphql: async (query, vars) => {
+      calls.push({ query, vars });
+      return script(vars, calls.length);
+    },
+  };
+}
+const fakePage = (count, n, next) => ({ count, rows: Array.from({ length: n }, (_, i) => ({ i })), next });
+const fakeOpts = (tabs) => ({
+  query: "Q", tabs, toQuery: (qualifier) => `is:x ${qualifier}`, parsePage: (data) => data,
+});
+
+test("fetchLists: pages until next is null and concatenates rows", async () => {
+  const pages = { first: fakePage(250, 100, "c1"), c1: fakePage(250, 100, "c2"), c2: fakePage(250, 50, null) };
+  const gh = fakeGh((vars) => ({ state: "ok", data: pages[vars.after ?? "first"] }));
+  const r = await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "author:@me" }]));
+  assert.equal(r.state, "ok");
+  assert.equal(r.lists.a.rows.length, 250);
+  assert.equal(r.lists.a.count, 250);
+  assert.equal(r.lists.a.truncated, false);
+  assert.equal(gh.calls[0].query, "Q");
+  assert.equal(gh.calls[0].vars.q, "is:x author:@me");
+  assert.deepEqual(gh.calls.map((c) => c.vars.after ?? null), [null, "c1", "c2"]);
+});
+
+test("fetchLists: first call sends no after arg", async () => {
+  const gh = fakeGh(() => ({ state: "ok", data: fakePage(1, 1, null) }));
+  await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "x" }]));
+  assert.equal(gh.calls[0].vars.after ?? null, null);
+  assert.deepEqual(graphqlArgs("Q", gh.calls[0].vars), ["api", "graphql", "-f", "query=Q", "-f", "q=is:x x"]);
+});
+
+test("fetchLists: stops after 5 pages and marks truncated", async () => {
+  const gh = fakeGh((_vars, n) => ({ state: "ok", data: fakePage(900, 100, `c${n}`) }));
+  const r = await fetchLists(gh, fakeOpts([{ key: "a", qualifier: "x" }]));
+  assert.equal(gh.calls.length, 5);
+  assert.equal(r.lists.a.rows.length, 500);
+  assert.equal(r.lists.a.truncated, true);
+});
+
+test("fetchLists: a failing tab is returned as-is and stops", async () => {
+  const fail = { state: "not-logged-in", stdout: "", message: "auth needed" };
+  const gh = fakeGh((vars) => (vars.q.endsWith("second") ? fail : { state: "ok", data: fakePage(1, 1, null) }));
+  const tabs = [{ key: "a", qualifier: "first" }, { key: "b", qualifier: "second" }, { key: "c", qualifier: "third" }];
+  const r = await fetchLists(gh, fakeOpts(tabs));
+  assert.equal(r, fail);
+  assert.equal(gh.calls.length, 2);
+});
+
+test("checkBadge: none without checks", () => {
+  assert.equal(checkBadge(null), null);
+  assert.equal(checkBadge({ passed: 0, failed: 0, pending: 0, total: 0 }), null);
+});
+
+test("checkBadge: failure wins, then pending, else success", () => {
+  assert.deepEqual(checkBadge({ passed: 4, failed: 1, pending: 0, total: 5 }),
+    { glyph: "✕", text: "✕ 4/5", tone: "failure" });
+  assert.deepEqual(checkBadge({ passed: 1, failed: 1, pending: 1, total: 3 }),
+    { glyph: "✕", text: "✕ 1/3", tone: "failure" });
+  assert.deepEqual(checkBadge({ passed: 1, failed: 0, pending: 2, total: 3 }),
+    { glyph: "●", text: "● 1/3", tone: "pending" });
+  assert.deepEqual(checkBadge({ passed: 6, failed: 0, pending: 0, total: 6 }),
+    { glyph: "✓", text: "✓ 6/6", tone: "success" });
+});
+
+test("rowBadge: Mine shows Draft first, then the review decision", () => {
+  const r = (isDraft, reviewDecision) => ({ isDraft, reviewDecision, author: "octo-user" });
+  assert.deepEqual(rowBadge(r(true, "APPROVED"), "mine"), { text: "Draft", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "mine"), { text: "Review required", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "mine"), { text: "Changes requested", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "APPROVED"), "mine"), { text: "Approved", tone: "ok" });
+  assert.equal(rowBadge(r(false, null), "mine"), null);
+});
+
+test("rowBadge: other tabs show Draft first, then the author", () => {
+  const r = (isDraft) => ({ isDraft, reviewDecision: "APPROVED", author: "octo-user" });
+  assert.deepEqual(rowBadge(r(false), "assigned"), { text: "by octo-user", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false), "review"), { text: "by octo-user", tone: "mute" });
+  assert.deepEqual(rowBadge(r(true), "review"), { text: "Draft", tone: "mute" });
+});

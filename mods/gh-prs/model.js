@@ -1,0 +1,565 @@
+// --- shared ---
+export function ghCandidates(home) {
+  return [
+    "/opt/homebrew/bin/gh",
+    "/usr/local/bin/gh",
+    `${home}/.local/share/mise/shims/gh`,
+    `${home}/.local/bin/gh`,
+    "/usr/bin/gh",
+  ];
+}
+
+export function classifyGhError(r) {
+  if (r.code === 0) return "ok";
+  if (/gh auth login|not logged in|authentication required/i.test(r.stderr)) return "not-logged-in";
+  return "error";
+}
+
+export function graphqlArgs(query, vars) {
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === null || v === undefined) continue;
+    args.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`);
+  }
+  return args;
+}
+
+export function parseCommand(s) {
+  if (s === "refresh") return { kind: "refresh" };
+  if (s === "back") return { kind: "back" };
+  if (s.startsWith("tab:")) {
+    const name = s.slice(4);
+    return name ? { kind: "tab", name } : null;
+  }
+  const m = /^open:([^/#\s]+\/[^/#\s]+)#(\d+)$/.exec(s);
+  if (m) {
+    const number = Number(m[2]);
+    if (number > 0) return { kind: "open", repo: m[1], number };
+  }
+  return null;
+}
+
+export function relativeTime(iso, now) {
+  const sec = Math.floor((now - Date.parse(iso)) / 1000);
+  if (sec < 60) return "now";
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
+  const days = Math.floor(sec / 86400);
+  return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}
+
+// アバターの丸の色。ログイン名から決まった 1 色を選ぶ
+const AVATAR_COLORS = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+export function avatarColor(login) {
+  let h = 0;
+  for (const ch of login) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+// 色を薄めた背景（#rrggbbaa）。ラベルの色のように # のない値も受け取る
+export function tintBg(hex, alpha) {
+  let h = hex.replace(/^#/, "").toLowerCase();
+  if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  return `#${h.slice(0, 6)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+}
+
+export function findNode(tree, id) {
+  if (!tree) return null;
+  if (tree.id === id) return tree;
+  for (const c of tree.children ?? []) {
+    const n = findNode(c, id);
+    if (n) return n;
+  }
+  return null;
+}
+
+export function isPanelOpen(tree, id) {
+  const panel = findNode(tree, "panel");
+  const body = findNode(tree, "panel-body");
+  if (!panel || !body) return false;
+  return !panel.hidden && body.active === id;
+}
+
+export function togglePanelCommands(tree, id) {
+  if (!findNode(tree, "panel") || !findNode(tree, "panel-body")) return [];
+  if (isPanelOpen(tree, id)) return [["layout.hide", { id: "panel" }]];
+  return [
+    ["layout.select", { stack: "panel-body", child: id }],
+    ["layout.show", { id: "panel" }],
+  ];
+}
+
+export function registerPanel(list, id) {
+  const cur = list ?? ["files", "changes"];
+  if (cur.includes(id)) return null;
+  return [...cur, id];
+}
+
+export function mergePages(pages) {
+  const rows = pages.flatMap((p) => p.rows);
+  const count = pages.length ? pages[0].count : 0;
+  return { count, rows, truncated: rows.length < count };
+}
+
+const MAX_PAGES = 5;
+
+// 1 タブ分をページ送りで取る。最大 5 ページ
+async function fetchTab(gh, { query, toQuery, parsePage }, qualifier) {
+  const pages = [];
+  let after = null;
+  do {
+    const r = await gh.graphql(query, { q: toQuery(qualifier), after });
+    if (r.state !== "ok") return r;
+    const page = parsePage(r.data);
+    pages.push(page);
+    after = page.next;
+  } while (after !== null && pages.length < MAX_PAGES);
+  return { state: "ok", list: mergePages(pages) };
+}
+
+// tabs を順に取る。1 タブでも失敗したら、その結果をそのまま返す
+export async function fetchLists(gh, opts) {
+  const lists = {};
+  for (const tab of opts.tabs) {
+    const r = await fetchTab(gh, opts, tab.qualifier);
+    if (r.state !== "ok") return r;
+    lists[tab.key] = r.list;
+  }
+  return { state: "ok", lists };
+}
+
+export function repoOptions(lists) {
+  const set = new Set();
+  for (const l of Object.values(lists)) for (const r of l.rows) set.add(r.repo);
+  return [...set].sort();
+}
+
+export function filterByRepo(rows, repo) {
+  return repo === null ? rows : rows.filter((r) => r.repo === repo);
+}
+
+export function tabCounts(lists, repo) {
+  const out = {};
+  for (const [k, l] of Object.entries(lists)) out[k] = filterByRepo(l.rows, repo).length;
+  return out;
+}
+
+export function normalizeRepo(selected, options) {
+  return selected !== null && options.includes(selected) ? selected : null;
+}
+export function splitRepo(repo) {
+  const i = repo.indexOf("/");
+  return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
+}
+export function quote(text) {
+  return text.replace(/\n$/, "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
+}
+// フィルターの候補ごとの件数。全タブの行をまとめ、複数のタブにある同じ番号は 1 件と数える
+export function repoCounts(lists) {
+  const seen = new Set();
+  const out = {};
+  for (const l of Object.values(lists)) for (const r of l.rows) {
+    const key = `${r.repo}#${r.number}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out[r.repo] = (out[r.repo] ?? 0) + 1;
+  }
+  return out;
+}
+
+// フィルターの検索欄の文字で候補を絞る。大文字と小文字は区別しない
+export function matchRepos(options, query) {
+  const q = query.trim().toLowerCase();
+  return q === "" ? options : options.filter((o) => o.toLowerCase().includes(q));
+}
+
+// パネルのヘッダに出す最終取得の時刻
+export function updatedLabel(iso, now) {
+  const r = relativeTime(iso, now);
+  return r === "now" ? "Updated just now" : `Updated ${r} ago`;
+}
+
+// --- end shared ---
+
+export const PR_TABS = [
+  { key: "mine", label: "Mine", qualifier: "author:@me" },
+  { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
+  { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
+];
+
+export function searchQuery(qualifier) {
+  return "is:pr is:open archived:false " + qualifier;
+}
+
+// 一覧の右の列に出すチェックの数値。失敗があれば ✕、保留があれば ●、ほかは ✓
+export function checkBadge(summary) {
+  if (!summary || summary.total === 0) return null;
+  const [glyph, tone] = summary.failed > 0 ? ["✕", "failure"]
+    : summary.pending > 0 ? ["●", "pending"] : ["✓", "success"];
+  return { glyph, text: `${glyph} ${summary.passed}/${summary.total}`, tone };
+}
+
+const DECISION_BADGES = {
+  REVIEW_REQUIRED: { text: "Review required", tone: "warn" },
+  CHANGES_REQUESTED: { text: "Changes requested", tone: "warn" },
+  APPROVED: { text: "Approved", tone: "ok" },
+};
+
+// 一覧の 2 行目のバッジ。Draft が先。Mine ではレビューの状態、ほかのタブでは作成者
+export function rowBadge(row, tab) {
+  if (row.isDraft) return { text: "Draft", tone: "mute" };
+  if (tab !== "mine") return { text: `by ${row.author}`, tone: "mute" };
+  return DECISION_BADGES[row.reviewDecision] ?? null;
+}
+
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}`;
+
+export const COUNT_QUERY = `query($q:String!){search(type: ISSUE, query: $q, first: 0){issueCount}}`;
+
+const CHECKS = {
+  SUCCESS: "success",
+  FAILURE: "failure",
+  ERROR: "failure",
+  PENDING: "pending",
+  EXPECTED: "pending",
+};
+
+export function parseSearchPage(data) {
+  const s = data.search;
+  const rows = s.nodes
+    .filter((n) => n)
+    .map((n) => ({
+      repo: n.repository.nameWithOwner,
+      number: n.number,
+      title: n.title,
+      url: n.url,
+      isDraft: n.isDraft,
+      updatedAt: n.updatedAt,
+      author: n.author?.login ?? "ghost",
+      reviewDecision: n.reviewDecision ?? null,
+      checks: CHECKS[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
+      checkSummary: checkSummary(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
+    }));
+  return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
+}
+
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+
+const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
+const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
+const CONFLICTS = { MERGEABLE: "clean", CONFLICTING: "conflicting" };
+const RUN_FAILURES = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"];
+const STATUS_STATES = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" };
+const RUN_PENDING = ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"];
+
+// 一覧の行の「✓ 6/6」用。skipped と neutral は passed に数える（checkTotals と同じ数え方）
+function checkSummary(contexts) {
+  if (!contexts) return null;
+  const out = { passed: 0, failed: 0, pending: 0, total: 0 };
+  for (const { state, count } of contexts.checkRunCountsByState ?? []) {
+    const key = RUN_FAILURES.includes(state) ? "failed" : RUN_PENDING.includes(state) ? "pending" : "passed";
+    out[key] += count;
+  }
+  for (const { state, count } of contexts.statusContextCountsByState ?? []) {
+    const st = STATUS_STATES[state];
+    out[st === "failure" ? "failed" : st === "pending" ? "pending" : "passed"] += count;
+  }
+  out.total = contexts.totalCount ?? out.passed + out.failed + out.pending;
+  return out;
+}
+
+function runState(n) {
+  if (n.status !== "COMPLETED") return "pending";
+  if (n.conclusion === "SUCCESS") return "success";
+  if (n.conclusion === "SKIPPED") return "skipped";
+  if (RUN_FAILURES.includes(n.conclusion)) return "failure";
+  return "neutral";
+}
+
+function parseCheck(n) {
+  if (n.__typename === "StatusContext") {
+    return { kind: "status", name: n.context, state: STATUS_STATES[n.state] ?? "neutral", url: n.targetUrl, jobId: null, runId: null, duration: null };
+  }
+  return {
+    kind: "run",
+    name: n.name,
+    state: runState(n),
+    url: n.detailsUrl,
+    jobId: n.databaseId ?? null,
+    runId: n.checkSuite?.workflowRun?.databaseId ?? null,
+    duration: formatDuration(n.startedAt, n.completedAt),
+  };
+}
+
+function mergeReviewers(reviews, requests) {
+  const out = reviews.map((r) => ({ login: r.author?.login ?? "ghost", state: r.state }));
+  const seen = new Set(out.map((r) => r.login));
+  for (const q of requests) {
+    const rr = q.requestedReviewer;
+    const login = rr?.login ?? (rr?.name ? `team:${rr.name}` : null);
+    if (login && !seen.has(login)) {
+      seen.add(login);
+      out.push({ login, state: "PENDING" });
+    }
+  }
+  return out;
+}
+
+export function parsePrDetail(data, repo) {
+  const r = data.repository;
+  const pr = r.pullRequest;
+  const last = pr.commits?.nodes?.at(-1)?.commit;
+  const rollup = last?.statusCheckRollup;
+  return {
+    id: pr.id,
+    repo,
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    state: pr.state,
+    isDraft: pr.isDraft,
+    author: pr.author?.login ?? "ghost",
+    body: pr.body || "No description provided.",
+    headRefName: pr.headRefName,
+    baseRefName: pr.baseRefName,
+    isCrossRepository: pr.isCrossRepository === true,
+    additions: pr.additions ?? 0,
+    deletions: pr.deletions ?? 0,
+    commitCount: pr.commits?.totalCount ?? (pr.commits?.nodes ?? []).length,
+    mergeStateStatus: pr.mergeStateStatus ?? null,
+    headOwner: pr.headRepositoryOwner?.login ?? null,
+    status: {
+      checks: ROLLUP[rollup?.state] ?? "none",
+      review: REVIEW[pr.reviewDecision] ?? "none",
+      conflicts: CONFLICTS[pr.mergeable] ?? "unknown",
+    },
+    mergeMethods: [
+      r.squashMergeAllowed && "squash",
+      r.mergeCommitAllowed && "merge",
+      r.rebaseMergeAllowed && "rebase",
+    ].filter(Boolean),
+    canAdmin: r.viewerPermission === "ADMIN",
+    reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
+    labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
+    threads: (pr.reviewThreads?.nodes ?? []).map((t) => ({
+      id: t.id,
+      resolved: t.isResolved,
+      path: t.path,
+      line: t.line,
+      diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
+      comments: (t.comments?.nodes ?? []).map((c) => ({
+        author: c.author?.login ?? "ghost",
+        body: c.body,
+        createdAt: c.createdAt,
+      })),
+    })),
+    comments: (pr.comments?.nodes ?? []).map((c) => ({
+      author: c.author?.login ?? "ghost",
+      body: c.body,
+      createdAt: c.createdAt,
+      url: c.url,
+    })),
+    commits: (pr.commits?.nodes ?? []).map(({ commit: c }) => ({
+      oid: c.oid,
+      short: c.oid.slice(0, 7),
+      headline: c.messageHeadline,
+      author: c.author?.user?.login ?? c.author?.name ?? "ghost",
+      committedAt: c.committedDate,
+    })),
+    checks: (rollup?.contexts?.nodes ?? []).filter((n) => n).map(parseCheck),
+  };
+}
+
+// 所要時間（「32s」「1m 12s」「1h 5m」）。どちらかの時刻がなければ null
+export function formatDuration(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const sec = Math.max(0, Math.round((Date.parse(endIso) - Date.parse(startIso)) / 1000));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+}
+
+// Checks のまとめと詳細のタブの件数。skipped と neutral は passed に数える
+export function checkTotals(checks) {
+  const out = { passed: 0, failed: 0, pending: 0, total: checks.length };
+  for (const c of checks) {
+    if (c.state === "failure") out.failed++;
+    else if (c.state === "pending") out.pending++;
+    else out.passed++;
+  }
+  return out;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// コミットをローカルの日付ごとにまとめる。並びは受け取った順（GitHub の古い順）のまま
+export function groupCommitsByDate(commits) {
+  const groups = [];
+  for (const c of commits) {
+    const d = new Date(c.committedAt);
+    const date = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    const last = groups.at(-1);
+    if (last && last.date === date) last.commits.push(c);
+    else groups.push({ date, commits: [c] });
+  }
+  return groups;
+}
+
+// 強制マージで飛ばす条件の警告文。飛ばすものがなければ null。
+// コンフリクトは --admin でも飛ばせないので入れない
+export function mergeBlockers(status, failedCount, mergeStateStatus = null) {
+  const parts = [];
+  if (status.checks === "failing") parts.push(failedCount === 1 ? "failing check" : "failing checks");
+  if (status.checks === "pending") parts.push("pending checks");
+  if (status.review === "review_required") parts.push("missing review");
+  if (status.review === "changes_requested") parts.push("requested changes");
+  if (mergeStateStatus === "BEHIND") parts.push("out-of-date branch");
+  if (parts.length === 0) return null;
+  return `The ${parts.join(" and the ")} will be skipped.`;
+}
+
+// 必須の条件（チェック、レビュー、最新化、コンフリクト）を満たしていないか。
+// UNSTABLE は必須でないチェックの失敗なのでマージできる。UNKNOWN は計算中なので止めない
+export function mergeBlocked(mergeStateStatus) {
+  return ["BLOCKED", "BEHIND", "DIRTY"].includes(mergeStateStatus);
+}
+
+// スレッドの diff hunk の最後の n 行。@@ の見出し、「\ No newline」の行、末尾の空行は除き、
+// 行頭の +/-/空白の印は外す
+export function hunkTail(diffHunk, n) {
+  if (!diffHunk) return [];
+  const lines = diffHunk.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines.filter((l) => !l.startsWith("@@") && !l.startsWith("\\")).slice(-n).map((l) => l.slice(1));
+}
+
+export function failedRunIds(checks) {
+  const ids = checks
+    .filter((c) => c.kind === "run" && c.state === "failure" && c.runId != null)
+    .map((c) => c.runId);
+  return [...new Set(ids)];
+}
+
+// ログに含まれる色などの CSI エスケープシーケンスを取り除く
+export function stripAnsi(text) {
+  return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+export function tailLines(text, n) {
+  return text.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
+}
+
+export function mergeArgs({ repo, number, method, admin }) {
+  if (!["squash", "merge", "rebase"].includes(method)) throw new Error(`invalid merge method: ${method}`);
+  const args = ["pr", "merge", String(number), "-R", repo, `--${method}`];
+  if (admin) args.push("--admin");
+  return args;
+}
+
+export function closeArgs({ repo, number, comment }) {
+  const args = ["pr", "close", String(number), "-R", repo];
+  if (comment && comment.trim() !== "") args.push("--comment", comment);
+  return args;
+}
+
+export function commentArgs({ repo, number, body }) {
+  return ["pr", "comment", String(number), "-R", repo, "--body", body];
+}
+
+export function replyThreadMutation(threadId, body) {
+  return {
+    query: `mutation($threadId:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$threadId,body:$body}){comment{id}}}`,
+    vars: { threadId, body },
+  };
+}
+
+export function resolveThreadMutation(threadId) {
+  return {
+    query: `mutation($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{id isResolved}}}`,
+    vars: { threadId },
+  };
+}
+
+export function rerunFailedArgs({ repo, runId }) {
+  return ["run", "rerun", String(runId), "--failed", "-R", repo];
+}
+
+export function jobLogArgs({ repo, jobId }) {
+  return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`, "--allow-escape-sequences"];
+}
+
+// --- Open in worktree (PR only) ---
+export function parseRemote(url) {
+  const m =
+    /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url) ||
+    /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url) ||
+    /^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+export function parseRemotes(stdout) {
+  const out = [];
+  for (const line of stdout.split("\n")) {
+    const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+    if (!m) continue;
+    const repo = parseRemote(m[2]);
+    if (repo) out.push({ name: m[1], repo });
+  }
+  return out;
+}
+
+export function parseWorktreeList(stdout) {
+  const out = [];
+  for (const block of stdout.split(/\n\s*\n/)) {
+    let path = null;
+    let branch = null;
+    for (const line of block.split("\n")) {
+      if (line.startsWith("worktree ")) path = line.slice(9);
+      else if (line.startsWith("branch ")) branch = line.slice(7).replace(/^refs\/heads\//, "");
+    }
+    if (path !== null) out.push({ path, branch });
+  }
+  return out;
+}
+
+export function forkBranchName(number) {
+  return "pr-" + number;
+}
+
+export function fetchArgs(remote, number, branch) {
+  return ["fetch", remote, `pull/${number}/head:${branch}`];
+}
+
+function underPath(p, root) {
+  return p === root || p.startsWith(root + "/");
+}
+
+export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones, spaces }) {
+  const local = isCrossRepository ? forkBranchName(number) : branch;
+  // GitHub の owner/name は大文字小文字を区別しない
+  const want = prRepo.toLowerCase();
+  const matches = (r) => r.repo.toLowerCase() === want;
+  const clone = clones.find((c) => c.remotes.some(matches));
+  if (!clone) return { kind: "missing" };
+  const wt = clone.worktrees.find((w) => w.branch === local);
+  if (wt) {
+    const space = spaces.find((s) => [s.folder, ...s.cwds].some((p) => underPath(p, wt.path)));
+    if (space) return { kind: "goto", spaceId: space.id };
+    return { kind: "open", folder: wt.path };
+  }
+  const remote = clone.remotes.find(matches);
+  return {
+    kind: "dialog",
+    space: clone.spaceId,
+    folder: clone.folder,
+    branch: local,
+    fetch: ["-C", clone.folder, ...fetchArgs(remote.name, number, local)],
+  };
+}
+
+// git fetch の stderr から、利用者に見せる 1 行を選ぶ。前後の空白は落とす
+export function fetchErrorLine(stderr) {
+  const lines = stderr.split("\n").filter((l) => l.trim() !== "");
+  const hit = lines.find((l) => /^(fatal|error):|^\s*!\s/.test(l)) ?? lines.at(-1);
+  return hit ? hit.trim() : "git fetch failed";
+}

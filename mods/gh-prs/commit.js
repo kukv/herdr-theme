@@ -4,7 +4,7 @@ import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, scrollToCard, treeToggle } from "./tree.js";
 import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
-import { MAX_FILE_LINES, OPEN_BUDGET, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
+import { MAX_FILE_LINES, OPEN_BUDGET, collapsedFiles, openCard, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
 
@@ -32,6 +32,8 @@ function loadCommit(view, cx) {
       try {
         c.data = parseCommitFiles(r.stdout);
         c.collapsed = collapsedFiles(c.data.files, OPEN_BUDGET, MAX_FILE_LINES);
+        // diff の行は読み込み時に 1 回だけ作る
+        c.patches = c.data.files.map((f) => limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES));
         c.phase = "ready";
       } catch {
         c.phase = "error";
@@ -80,20 +82,25 @@ function fileCard(view, f, i) {
       id: `gh-prs-file-${i}`, file: f, open,
       onToggle: (cx) => {
         if (open) c.collapsed.add(i);
-        else c.collapsed.delete(i);
+        else openCommitCard(c, i);
         cx.notify();
       },
     }))
     .when(open, (el) => el.child(renderPatch({
       id: `gh-prs-patch-${i}`,
-      ...limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES),
+      ...c.patches[i],
       moreUrl: c.data.url,
     })));
 }
 
+// カードを開く。開いている行の合計が OPEN_BUDGET を超えるなら、遠いカードを閉じる（描画の時間切れを防ぐ）
+function openCommitCard(c, i) {
+  c.collapsed = openCard(c.patches.map((p) => p.lines.length), c.collapsed, i, OPEN_BUDGET);
+}
+
 // ツリーで選んだファイルのカードを開き、その見出しが上に来るまでスクロールする
 function showFile(c, i, cx) {
-  c.collapsed.delete(i);
+  openCommitCard(c, i);
   scrollToCard(c.scroll, c.data.files.length, i, cx);
 }
 

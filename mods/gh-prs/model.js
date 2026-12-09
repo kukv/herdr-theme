@@ -784,6 +784,22 @@ export function collapsedFiles(files, budget, maxPerFile, openPaths = new Set())
   return out;
 }
 
+// カード index を開いたあとの「閉じているカード」の集合。sizes は各カードの描画する行数。
+// 開いている行の合計が budget を超えるなら、index から遠いカードから閉じる（同じ距離なら後ろを先に）。
+// 描画できる行数に限りがあり、全部開くと描画が時間切れで止まるため
+export function openCard(sizes, collapsed, index, budget) {
+  const out = new Set(collapsed);
+  out.delete(index);
+  const total = () => sizes.reduce((sum, n, i) => (out.has(i) ? sum : sum + n), 0);
+  const others = sizes.map((_, i) => i).filter((i) => i !== index && !out.has(i))
+    .sort((a, b) => Math.abs(b - index) - Math.abs(a - index) || b - a);
+  for (const i of others) {
+    if (total() <= budget) break;
+    out.add(i);
+  }
+  return out;
+}
+
 // 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。
 // 各階層はディレクトリ、ファイルの順に名前順。子がディレクトリ 1 つだけのディレクトリは a/b/ とまとめる
 export function fileTree(files) {

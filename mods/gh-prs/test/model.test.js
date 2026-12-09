@@ -88,6 +88,7 @@ import {
   newDraftId,
   dropDrafts,
   collapsedFiles,
+  openCard,
   fileTree,
   visibleTreeRows,
 } from "../model.js";
@@ -1320,4 +1321,17 @@ test("submitReviewMutation sends startLine and startSide for ranges", () => {
   });
   assert.match(query, /\{path:"a",line:3,side:RIGHT,startLine:1,startSide:LEFT,body:"r"\}/);
   assert.match(query, /\{path:"a",line:5,side:RIGHT,body:"s"\}/);
+});
+
+// --- 開いた diff の行数を抑える ---
+test("openCard opens the card and closes the farthest open cards until the total fits", () => {
+  const sizes = [400, 400, 400, 400, 400];
+  // 0,1,2 が開いている（1200 行）。4 を開くと 1600 行になるので、4 から一番遠い 0 を閉じる
+  assert.deepEqual([...openCard(sizes, new Set([3, 4]), 4, 1500)].sort(), [0, 3]);
+  // 収まるなら何も閉じない
+  assert.deepEqual([...openCard([100, 100, 100], new Set([2]), 2, 1500)], []);
+  // 開くカードだけで予算を超えても、そのカードは開く（ほかは全部閉じる）
+  assert.deepEqual([...openCard([100, 2000, 100], new Set([1]), 1, 1500)].sort(), [0, 2]);
+  // 同じ距離なら後ろのカードを先に閉じる
+  assert.deepEqual([...openCard([800, 600, 600], new Set([1]), 1, 1500)].sort(), [2]);
 });

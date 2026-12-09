@@ -6,7 +6,7 @@ import { renderTree, scrollToCard, treeToggle } from "./tree.js";
 import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
 import { button } from "./ui.js";
 import {
-  MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
+  MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, openCard, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
   rangePosition, relativeTime, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
@@ -81,6 +81,8 @@ function loadReview(view, cx) {
     if (res.state === "ok") {
       r.head = res.head;
       r.files = res.files;
+      // diff の行は読み込み時に 1 回だけ作る（描画のたびに作ると、大きな PR で描画が時間切れになる）
+      r.patches = res.files.map((f) => limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES));
       const saved = savedDrafts(shared(draftKey(r.repo, r.number)));
       r.collapsed = collapsedFiles(res.files, OPEN_BUDGET, MAX_FILE_LINES, new Set([...saved.comments.map((d) => d.path), ...res.head.threads.map((th) => th.path)]));
       if (!reviewEvents(res.head.viewerDidAuthor).includes(r.event)) r.event = "COMMENT";
@@ -109,6 +111,11 @@ function refreshThreads(view, cx) {
     r.head = { ...r.head, threads: a.head.threads };
     cx.notify();
   });
+}
+
+// カードを開く。開いている行の合計が OPEN_BUDGET を超えるなら、遠いカードを閉じる
+function openReviewCard(r, i) {
+  r.collapsed = openCard(r.patches.map((p) => p.lines.length), r.collapsed, i, OPEN_BUDGET);
 }
 
 function useDrafts(r, saved) {
@@ -293,7 +300,7 @@ function fileCard(view, f, i) {
   const stale = r.drafts.filter((d) => d.path === f.path && r.outdated.has(d.id));
   // GitHub 側で行がなくなったスレッド（outdated）はカードの先頭に出す
   const lost = r.head.threads.filter((th) => th.path === f.path && th.line == null);
-  const patch = limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES);
+  const patch = r.patches[i];
   // 入力欄で選んでいる行の範囲（このファイルのとき）
   const c = r.compose;
   const sel = c !== null && c.path === f.path && c.from !== null ? [Math.min(c.from, c.to), Math.max(c.from, c.to)] : null;
@@ -302,7 +309,7 @@ function fileCard(view, f, i) {
       id: `gh-prs-review-file-${i}`, file: f, open,
       onToggle: (cx) => {
         if (open) r.collapsed.add(i);
-        else r.collapsed.delete(i);
+        else openReviewCard(r, i);
         cx.notify();
       },
     }))
@@ -446,7 +453,7 @@ export function renderReviewTab(view, _cx) {
       .when(!r.tree.hidden, (el) => el.child(renderTree(r.tree, r.files, {
         idPrefix: "gh-prs-review",
         onFile: (i, cx) => {
-          r.collapsed.delete(i);
+          openReviewCard(r, i);
           scrollToCard(r.scroll, r.files.length, i, cx);
         },
       })))

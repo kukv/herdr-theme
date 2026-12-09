@@ -255,6 +255,15 @@ export function parseIssueDetail(data, repo) {
   };
 }
 
+// コメントとタイムラインの出来事を時刻の順に並べる。同じ時刻ならコメントを先にする。index は元の配列での位置
+export function issueTimeline(issue) {
+  const items = [
+    ...issue.comments.map((item, index) => ({ type: "comment", item, index })),
+    ...issue.events.map((item, index) => ({ type: "event", item, index })),
+  ];
+  return items.sort((a, b) => Date.parse(a.item.createdAt) - Date.parse(b.item.createdAt));
+}
+
 export function issueCloseArgs({ repo, number, comment }) {
   const args = ["issue", "close", String(number), "-R", repo];
   if (comment && comment.trim() !== "") args.push("--comment", comment);

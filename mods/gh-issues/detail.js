@@ -1,9 +1,11 @@
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { TextView, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import {
-  ISSUE_DETAIL_QUERY, issueCloseArgs, issueCommentArgs, parseIssueDetail, quote, relativeTime, splitRepo,
+  ISSUE_DETAIL_QUERY, avatarColor, issueCloseArgs, issueCommentArgs, issueTimeline, parseIssueDetail, quote,
+  relativeTime, splitRepo, tintBg,
 } from "./model.js";
+import { labelTag } from "./list.js";
 import { button, panelHeader } from "./ui.js";
 
 const CONFIRM_MS = 5000;
@@ -134,25 +136,30 @@ function topBar(view) {
     .child(h_flex().id("gh-issues-back").flex_none().h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
       .on_click(act(view, () => closeDetail(view)))
-      .child("←").child("Issues"))
-    .child(h_flex().flex_1().min_w(0).justify_end().pr(6).text_size(11.5).text_color(t.muted)
-      .font_family(String(settings().font_family))
-      .child(div().min_w(0).truncate().child(d.repo))
-      .child(div().flex_none().child(`#${d.number}`)));
+      .child(svg("mods/gh-issues/chevron-left.svg").size(14)).child("Issues"))
+    .child(h_flex().flex_1().min_w(0).gap(4).items_center().justify_end()
+      .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted)
+        .font_family(String(settings().font_family)).child(d.repo))
+      .when(d.issue !== null, (el) => el.child(h_flex().id("gh-issues-open-browser").flex_none().size(28)
+        .rounded(6).items_center().justify_center().cursor_pointer().text_color(t.muted)
+        .hover((s) => s.bg(t.hover))
+        .on_click(act(view, (_e, cx) => openUrl(view, cx, d.issue.url)))
+        .child(svg("mods/gh-issues/external.svg").size(13)))));
 }
 
 function titleBlock(issue) {
   const t = theme();
   const [label, color] = issue.state === "OPEN" ? ["Open", t.ansi2] : ["Closed", t.ansi5];
   const n = issue.comments.length;
+  const age = relativeTime(issue.createdAt, Date.now());
   return v_flex().flex_none().px(16).pt(2).pb(14).gap(8).border_b_1().border_color(t.border)
     .child(h_flex().gap(8).items_center()
-      .child(div().h(20).px(8).rounded_full().text_size(11.5).font_medium()
-        .bg(t.raised).text_color(color).child(label))
+      .child(h_flex().h(20).px(8).rounded_full().items_center().text_size(11.5).font_medium()
+        .bg(tintBg(color, 0.14)).text_color(color).child(label))
       .child(div().text_size(12).text_color(t.muted).child(`#${issue.number}`)))
     .child(div().text_size(16).font_semibold().line_height("23px").child(issue.title))
     .child(div().text_size(12).text_color(t.muted)
-      .child(`${issue.author} opened this · ${n} comment${n === 1 ? "" : "s"}`));
+      .child(`${issue.author} opened this ${age === "now" ? "just now" : `${age} ago`} · ${n} comment${n === 1 ? "" : "s"}`));
 }
 
 function stateMessage(view) {
@@ -184,10 +191,10 @@ function heading(text) {
   return div().text_size(12).font_medium().text_color(theme().muted).child(text);
 }
 
-function avatar(login) {
-  const t = theme();
-  return div().flex_none().size(20).rounded_full().bg(t.raised).flex().items_center().justify_center()
-    .text_size(10).child((login[0] ?? "?").toUpperCase());
+// ユーザーごとに色を付けた丸。担当者は 18 (9.5px の文字)、コメントは 20 (10px)
+function avatar(login, size = 20) {
+  return div().flex_none().size(size).rounded_full().bg(avatarColor(login)).flex().items_center().justify_center()
+    .text_size(size === 18 ? 9.5 : 10).child((login[0] ?? "?").toUpperCase());
 }
 
 function markdown(id, text) {
@@ -200,8 +207,8 @@ function none() {
 
 function metaRow(label, value) {
   const t = theme();
-  return h_flex().gap(12).items_start().min_h(22)
-    .child(div().flex_none().w(84).pt(2).text_size(12).text_color(t.muted).child(label))
+  return h_flex().items_center()
+    .child(div().flex_none().w(96).text_color(t.muted).child(label))
     .child(div().flex_1().min_w(0).child(value));
 }
 
@@ -211,21 +218,19 @@ function meta(view) {
   const issue = view.state.detail.issue;
   const assignees = issue.assignees.length === 0 ? none()
     : h_flex().flex_wrap().gap(10).children(issue.assignees.map((login) =>
-      h_flex().gap(6).items_center().child(avatar(login)).child(login)));
+      h_flex().gap(6).items_center().child(avatar(login, 18)).child(login)));
   const labels = issue.labels.length === 0 ? none()
-    : h_flex().flex_wrap().gap(6).children(issue.labels.map((l) =>
-      h_flex().gap(5).px(8).py(2).rounded_full().border_1().border_color(t.input).items_center()
-        .text_size(11.5).text_color(t.foreground)
-        .child(div().size(7).rounded_full().bg(`#${l.color}`))
-        .child(l.name)));
+    : h_flex().flex_wrap().gap(6).children(issue.labels.map(labelTag));
   const milestone = issue.milestone === null ? none() : div().child(issue.milestone);
   const linked = issue.linkedPrs.length === 0 ? none()
     : v_flex().gap(4).children(issue.linkedPrs.map((p, i) =>
-      div().id(`gh-issues-linked-${i}`).cursor_pointer().text_color(t.ansi2)
-        .hover((s) => s.text_color(t.foreground))
+      h_flex().id(`gh-issues-linked-${i}`).min_w(0).gap(6).items_center().cursor_pointer()
+        .hover((s) => s.opacity(0.85))
         .on_click(act(view, (_e, cx) => openUrl(view, cx, p.url)))
-        .child(`${p.repo === issue.repo ? "" : p.repo}#${p.number} ↗`)));
-  return v_flex().gap(8).text_size(12.5)
+        .child(svg("mods/gh-issues/pr.svg").flex_none().size(13).text_color(t.ansi2))
+        .child(div().min_w(0).truncate()
+          .child(`${p.repo === issue.repo ? "" : p.repo}#${p.number} ${p.title}`))));
+  return v_flex().gap(10).text_size(12.5)
     .child(metaRow("Assignees", assignees))
     .child(metaRow("Labels", labels))
     .child(metaRow("Milestone", milestone))
@@ -241,17 +246,23 @@ function comments(view) {
     view.commentBox.set_value(cur.trim() === "" ? quote(c.body) : `${cur.replace(/\n+$/, "")}\n\n${quote(c.body)}`);
     view.commentBox.focus();
   });
+  const comment = (c, i) => h_flex().gap(8).items_start()
+    .child(avatar(c.author))
+    .child(v_flex().flex_1().min_w(0).gap(3)
+      .child(h_flex().gap(4).text_size(12)
+        .child(div().font_medium().child(c.author))
+        .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
+      .child(markdown(`gh-issues-c-${i}`, c.body))
+      .child(h_flex().child(button(`gh-issues-quote-${i}`, "Quote reply",
+        { kind: "ghost", h: 22, onClick: quoteReply(c) }))));
+  // タイムラインの出来事: 「↗ {user} linked #N · 1h」
+  const event = (e) => h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
+    .child(div().flex_none().w(20).flex().justify_center().child("↗"))
+    .child(div().min_w(0).truncate()
+      .child(`${e.actor} ${e.kind} #${e.number} · ${relativeTime(e.createdAt, now)}`));
   return v_flex().gap(12)
     .child(heading("Comments"))
-    .children(issue.comments.map((c, i) => h_flex().gap(8).items_start()
-      .child(avatar(c.author))
-      .child(v_flex().flex_1().min_w(0).gap(3)
-        .child(h_flex().gap(4).text_size(12)
-          .child(div().font_medium().child(c.author))
-          .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
-        .child(markdown(`gh-issues-c-${i}`, c.body))
-        .child(h_flex().child(button(`gh-issues-quote-${i}`, "Quote reply",
-          { kind: "ghost", h: 22, onClick: quoteReply(c) }))))));
+    .children(issueTimeline(issue).map((x) => x.type === "comment" ? comment(x.item, x.index) : event(x.item)));
 }
 
 function commentBar(view) {
@@ -264,11 +275,16 @@ function commentBar(view) {
       () => view.gh.run(issueCommentArgs({ repo: d.repo, number: d.number, body })),
       () => view.commentBox.set_value(""));
   };
-  return h_flex().flex_none().gap(8).px(10).pt(10).items_end().border_t_1().border_color(t.border)
-    .child(Textarea.new(view.commentBox).flex_1().min_w(0).px(10).py(6).rounded(8)
-      .border_1().border_color(t.input).text_size(12))
+  const open = d.issue.state === "OPEN";
+  return h_flex().flex_none().gap(8).p(10).items_end().border_t_1().border_color(t.border)
+    .child(Textarea.new(view.commentBox).flex_1().min_w(0).min_h(32).px(10).py(6).rounded(8)
+      .border_1().border_color(t.border).text_size(12))
+    .when(open, (el) => el.child(button("gh-issues-close-open", "Close issue", {
+      h: 32, disabled: d.busy !== null,
+      onClick: act(view, () => { d.closing = !d.closing; }),
+    })))
     .child(button("gh-issues-comment", d.busy === "comment" ? "Commenting…" : "Comment",
-      { h: 32, kind: "primary", disabled: d.busy !== null, onClick: act(view, submit) }));
+      { h: 32, px: 14, kind: "primary", disabled: d.busy !== null, onClick: act(view, submit) }));
 }
 
 function closeBox(view) {
@@ -297,21 +313,12 @@ function closeBox(view) {
 function footer(view) {
   const t = theme();
   const d = view.state.detail;
-  const issue = d.issue;
-  const open = issue.state === "OPEN";
+  const open = d.issue.state === "OPEN";
   return v_flex().flex_none()
     .when(d.opError !== "", (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.ansi1)
       .border_t_1().border_color(t.border).child(d.opError)))
     .when(open && d.closing, (el) => el.child(closeBox(view)))
-    .child(commentBar(view))
-    .child(h_flex().gap(8).p(10)
-      .child(button("gh-issues-open-browser", "Open in browser", {
-        grow: true, h: 32, onClick: act(view, (_e, cx) => openUrl(view, cx, issue.url)),
-      }))
-      .when(open, (el) => el.child(button("gh-issues-close-open", "Close issue", {
-        grow: true, h: 32, disabled: d.busy !== null,
-        onClick: act(view, () => { d.closing = !d.closing; }),
-      }))));
+    .child(commentBar(view));
 }
 
 // Issue の詳細: 戻る、タイトル、メタ情報、本文、コメント、下部の操作
@@ -328,6 +335,6 @@ export function renderDetail(view, _cx) {
     .child(v_flex().id("gh-issues-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(18)
       .child(meta(view))
       .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-issues-desc", issue.body)))
-      .when(issue.comments.length > 0, (el) => el.child(comments(view))))
+      .when(issue.comments.length + issue.events.length > 0, (el) => el.child(comments(view))))
     .child(footer(view));
 }

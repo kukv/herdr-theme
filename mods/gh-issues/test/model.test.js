@@ -32,6 +32,7 @@ import {
   issueCloseArgs,
   issueCommentArgs,
   quote,
+  issueTimeline,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -328,6 +329,20 @@ test("parseIssueDetail fallbacks", () => {
   assert.deepEqual(d.assignees, []);
   assert.deepEqual(d.linkedPrs, []);
   assert.deepEqual(d.events, []);
+});
+
+test("issueTimeline: comments and events in time order, comment first on a tie", () => {
+  const c1 = { author: "octo-two", body: "a", createdAt: "2026-12-02T00:00:00Z", url: "" };
+  const c2 = { author: "octo-user", body: "b", createdAt: "2026-12-03T00:00:00Z", url: "" };
+  const e1 = { kind: "linked", actor: "octo-user", number: 9, createdAt: "2026-12-03T00:00:00Z" };
+  const e0 = { kind: "referenced", actor: "octo-two", number: 5, createdAt: "2026-12-01T00:00:00Z" };
+  assert.deepEqual(issueTimeline({ comments: [c1, c2], events: [e1, e0] }), [
+    { type: "event", item: e0, index: 1 },
+    { type: "comment", item: c1, index: 0 },
+    { type: "comment", item: c2, index: 1 },
+    { type: "event", item: e1, index: 0 },
+  ]);
+  assert.deepEqual(issueTimeline({ comments: [], events: [] }), []);
 });
 
 test("issueCloseArgs", () => {

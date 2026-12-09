@@ -5,7 +5,7 @@ GitHub の Issue を、herdr のタブバーのボタンと右パネルで扱う
 ## 機能
 
 - 一覧: Created / Assigned の 2 タブ。
-- 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。
+- 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
 - 詳細: メタ情報、本文、コメントを表示します。
 - コメントの投稿。
 - Issue を閉じる。

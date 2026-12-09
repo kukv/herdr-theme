@@ -5,7 +5,7 @@ GitHub の Pull Request を、herdr のタブバーのボタンと右パネル�
 ## 機能
 
 - 一覧: Created / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
-- 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。
+- 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
 - ボタンのバッジ: Review requested の件数を表示します。
 - 詳細は Overview / Commits / Checks の 3 画面です。
   - Overview: メタ情報、本文、会話、レビュースレッド、コメント入力。
@@ -14,7 +14,8 @@ GitHub の Pull Request を、herdr のタブバーのボタンと右パネル�
   - レビュースレッド: 返信と resolve。
   - 会話: 引用返信。
   - ブラウザで開く。
-  - Open in worktree: PR のブランチを worktree で開きます。fork の PR は `pr-<N>` として fetch します。
+  - Open in worktree: タイトルの下（「… into main from xxx」の行の下）のボタンで、PR のブランチを worktree で開きます。状態によらず出します。fork の PR は `pr-<N>` として fetch します。
+  - Commits: コミットを押すと、herdr のメインのタブにそのコミットの diff を開きます。左に変更ファイルのツリー（ディレクトリは開閉でき、ヘッダのアイコンでツリーごと隠せます）、右に行番号付きの diff です。
   - Checks: 失敗したジョブのログを末尾から表示し、失敗したジョブだけ再実行できます。
 - レビュー: OPEN の PR の詳細で Review を押すと、herdr のメインのタブにレビューの画面を開きます。
   - 左に変更ファイルのツリー、右に行番号付きの diff。行をクリックするとその下に入力欄が開き、Add comment で書き溜めます。書き溜めは行の下に出て、Edit / Delete できます。
@@ -26,8 +27,17 @@ GitHub の Pull Request を、herdr のタブバーのボタンと右パネル�
 
 merge、close、コメント、返信、resolve、再実行、レビューの送信は、実際の GitHub のデータに書き込みます。Merge、Close、Submit review は、2 回目のクリックで確定します。
 
+## こちらで決めたこと（マージ後の取り直し・ツリー）
+
+- Merge / Close の成功後、GitHub の状態が変わるのを待って取り直している間も、ボタンの文言は Merging… / Closing… のままにする。
+- ツリーを隠すアイコンは、spec の「ツリー上部」ではなくタブのヘッダの右に置く。ツリーを隠したあとも押して戻せるようにするため。
+- ツリーのファイルを押したら、そのファイルのカードの見出しが diff の上端に来るまでスクロールする（`scroll_to_item` は最小の移動で見せるため、いったん最後のカードへ送ってから目的のカードへ戻す）。
+
 ## こちらで決めたこと（レビュー）
 
+- レビューのタブの見出しは 2 行にする（1 行目に #N とタイトル、2 行目にリポジトリとファイル数・+N −N）。
+- 書き溜めは、spec の図の [💬 1] のバッジではなく、その行の下に「Pending」と本文をそのまま出す。
+- ファイルごと PR から消えた書き溜めは、カードがないので、ツリーと diff の上にまとめて出す。
 - 書き溜めの編集では、入力欄のボタンを Add comment ではなく Save にする。
 - 保存時の `headRefOid` は、前の書き溜めが残っている間は保ったままにする（新しいコメントを足しても push の知らせを消さないため）。
 - 行の下の入力欄と書き溜めは、diff の横スクロールの外に置く（長い行と一緒に横へ流れないよう、diff をそこで区切る）。

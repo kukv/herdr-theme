@@ -9,7 +9,7 @@ import {
 import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
-import { DETAIL_TABS, closeDetail, openDetail, renderDetail } from "./detail.js";
+import { DETAIL_TABS, closeDetail, loadDetail, openDetail, renderDetail } from "./detail.js";
 import { initCommitTab, renderCommitTab } from "./commit.js";
 import { initReviewTab, renderReviewTab } from "./review.js";
 
@@ -89,6 +89,9 @@ export default class GhPrs extends View {
 
   // 一覧を取り直す。取得中に来た更新は、今の取得が終わってから 1 回だけ取り直す（古い結果で終わらないため）
   refresh(cx) {
+    // 詳細を開いている間は詳細も取り直す（他で merge された PR の表示を更新するため）。書き込みや settle の最中は触らない
+    const d = this.state.detail;
+    if (d && d.busy === null) loadDetail(this, cx);
     if (this.loading) {
       this.pending = true;
       return;

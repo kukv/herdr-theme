@@ -4,7 +4,8 @@ GitHub の Pull Request を、herdr のタブバーのボタンと右パネル�
 
 ## 機能
 
-- 一覧: Mine / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
+- 一覧: Created / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
+- 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。
 - ボタンのバッジ: Review requested の件数を表示します。
 - 詳細は Overview / Commits / Checks の 3 画面です。
   - Overview: メタ情報、本文、会話、レビュースレッド、コメント入力。
@@ -47,7 +48,7 @@ ln -s <repo>/mods/gh-prs ~/.config/herdr-app/mods/gh-prs
 
 ```sh
 herdr-app do gh-prs.refresh
-herdr-app do gh-prs.tab:mine          # mine | assigned | review
+herdr-app do gh-prs.tab:created       # created | assigned | review
 herdr-app do gh-prs.open:<owner>/<repo>#<number>
 herdr-app do gh-prs.back
 ```

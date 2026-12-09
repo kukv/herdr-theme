@@ -16,6 +16,7 @@ import {
   registerPanel,
   ISSUE_TABS,
   searchQuery,
+  excludeQualifiers,
   LIST_QUERY,
   parseSearchPage,
   mergePages,
@@ -174,7 +175,7 @@ test("ISSUE_TABS", () =>
   ]));
 
 test("searchQuery", () =>
-  assert.equal(searchQuery("assignee:@me"), "is:issue is:open archived:false assignee:@me"));
+  assert.equal(searchQuery("assignee:@me"), "is:issue is:open archived:false assignee:@me -user:bright-room-sandbox"));
 
 test("LIST_QUERY text", () => {
   for (const s of ["$q:String!", "$after:String", "first: 100", "type: ISSUE", "pageInfo", "hasNextPage", "endCursor", "... on Issue"]) {
@@ -422,4 +423,19 @@ test("fetchLists: a failing tab is returned as-is and stops", async () => {
   const r = await fetchLists(gh, fakeOpts(tabs));
   assert.equal(r, fail);
   assert.equal(gh.calls.length, 2);
+});
+
+test("excludeQualifiers", () => {
+  assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
+  assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");
+  assert.equal(excludeQualifiers({ owners: [] }), "");
+  assert.equal(excludeQualifiers(null), "");
+  assert.equal(excludeQualifiers({}), "");
+  assert.equal(excludeQualifiers({ owners: "a" }), "");
+  assert.equal(excludeQualifiers({ owners: ["", " a ", 3, "b c"] }), " -user:a");
+});
+
+test("searchQuery adds exclusions", () => {
+  assert.equal(searchQuery("author:@me"), "is:issue is:open archived:false author:@me -user:bright-room-sandbox");
+  assert.equal(searchQuery("author:@me", { owners: [] }), "is:issue is:open archived:false author:@me");
 });

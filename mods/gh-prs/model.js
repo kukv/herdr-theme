@@ -181,16 +181,31 @@ export function updatedLabel(iso, now) {
   return r === "now" ? "Updated just now" : `Updated ${r} ago`;
 }
 
+// 一覧から外す owner。設定（shared の gh.exclude）がなければ既定を使う
+export const DEFAULT_EXCLUDE = { owners: ["bright-room-sandbox"] };
+
+// 検索に足す除外条件（先頭に空白付き）。owner は trim 後に空でなく空白を含まない文字列だけ使う
+export function excludeQualifiers(exclude = DEFAULT_EXCLUDE) {
+  const owners = exclude?.owners;
+  if (!Array.isArray(owners)) return "";
+  return owners
+    .filter((o) => typeof o === "string")
+    .map((o) => o.trim())
+    .filter((o) => o !== "" && !/\s/.test(o))
+    .map((o) => ` -user:${o}`)
+    .join("");
+}
+
 // --- end shared ---
 
 export const PR_TABS = [
-  { key: "mine", label: "Mine", qualifier: "author:@me" },
+  { key: "created", label: "Created", qualifier: "author:@me" },
   { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
   { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
 ];
 
-export function searchQuery(qualifier) {
-  return "is:pr is:open archived:false " + qualifier;
+export function searchQuery(qualifier, exclude = DEFAULT_EXCLUDE) {
+  return "is:pr is:open archived:false " + qualifier + excludeQualifiers(exclude);
 }
 
 // 一覧の右の列に出すチェックの数値。失敗があれば ✕、保留があれば ●、ほかは ✓
@@ -207,10 +222,10 @@ const DECISION_BADGES = {
   APPROVED: { text: "Approved", tone: "ok" },
 };
 
-// 一覧の 2 行目のバッジ。Draft が先。Mine ではレビューの状態、ほかのタブでは作成者
+// 一覧の 2 行目のバッジ。Draft が先。Created ではレビューの状態、ほかのタブでは作成者
 export function rowBadge(row, tab) {
   if (row.isDraft) return { text: "Draft", tone: "mute" };
-  if (tab !== "mine") return { text: `by ${row.author}`, tone: "mute" };
+  if (tab !== "created") return { text: `by ${row.author}`, tone: "mute" };
   return DECISION_BADGES[row.reviewDecision] ?? null;
 }
 

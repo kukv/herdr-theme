@@ -16,6 +16,7 @@ import {
   registerPanel,
   PR_TABS,
   searchQuery,
+  excludeQualifiers,
   LIST_QUERY,
   COUNT_QUERY,
   parseSearchPage,
@@ -195,14 +196,14 @@ const fx = JSON.parse(readFileSync(new URL("./fixtures/search.json", import.meta
 const W = "example-org/widgets";
 const G = "example-org/gears";
 const listsOf = () => ({
-  mine: mergePages([parseSearchPage(fx.mine)]),
+  created: mergePages([parseSearchPage(fx.mine)]),
   assigned: mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]),
   review: mergePages([parseSearchPage(fx.review)]),
 });
 
 test("PR_TABS", () =>
   assert.deepEqual(PR_TABS, [
-    { key: "mine", label: "Mine", qualifier: "author:@me" },
+    { key: "created", label: "Created", qualifier: "author:@me" },
     { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
     { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
   ]));
@@ -210,7 +211,7 @@ test("PR_TABS", () =>
 test("searchQuery", () =>
   assert.equal(
     searchQuery("review-requested:@me"),
-    "is:pr is:open archived:false review-requested:@me",
+    "is:pr is:open archived:false review-requested:@me -user:bright-room-sandbox",
   ));
 
 test("LIST_QUERY / COUNT_QUERY text", () => {
@@ -283,14 +284,14 @@ test("mergePages", () => {
 test("repoOptions", () => assert.deepEqual(repoOptions(listsOf()), [G, W]));
 
 test("filterByRepo", () => {
-  const { mine } = listsOf();
-  assert.equal(filterByRepo(mine.rows, null), mine.rows);
-  assert.deepEqual(filterByRepo(mine.rows, W).map((r) => r.number), [1]);
+  const { created } = listsOf();
+  assert.equal(filterByRepo(created.rows, null), created.rows);
+  assert.deepEqual(filterByRepo(created.rows, W).map((r) => r.number), [1]);
 });
 
 test("tabCounts", () => {
-  assert.deepEqual(tabCounts(listsOf(), null), { mine: 2, assigned: 3, review: 1 });
-  assert.deepEqual(tabCounts(listsOf(), W), { mine: 1, assigned: 1, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), null), { created: 2, assigned: 3, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), W), { created: 1, assigned: 1, review: 1 });
 });
 
 test("repoCounts: rows of every tab, per repo", () =>
@@ -891,13 +892,13 @@ test("checkBadge: failure wins, then pending, else success", () => {
     { glyph: "✓", text: "✓ 6/6", tone: "success" });
 });
 
-test("rowBadge: Mine shows Draft first, then the review decision", () => {
+test("rowBadge: Created shows Draft first, then the review decision", () => {
   const r = (isDraft, reviewDecision) => ({ isDraft, reviewDecision, author: "octo-user" });
-  assert.deepEqual(rowBadge(r(true, "APPROVED"), "mine"), { text: "Draft", tone: "mute" });
-  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "mine"), { text: "Review required", tone: "warn" });
-  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "mine"), { text: "Changes requested", tone: "warn" });
-  assert.deepEqual(rowBadge(r(false, "APPROVED"), "mine"), { text: "Approved", tone: "ok" });
-  assert.equal(rowBadge(r(false, null), "mine"), null);
+  assert.deepEqual(rowBadge(r(true, "APPROVED"), "created"), { text: "Draft", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "created"), { text: "Review required", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "created"), { text: "Changes requested", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "APPROVED"), "created"), { text: "Approved", tone: "ok" });
+  assert.equal(rowBadge(r(false, null), "created"), null);
 });
 
 test("rowBadge: other tabs show Draft first, then the author", () => {
@@ -1032,4 +1033,23 @@ test("collapsedFiles: files past the line budget start collapsed", () => {
 test("collapsedFiles: a file counts at most maxPerFile lines", () => {
   const files = [{ patch: "@@\n+a\n+b\n+c\n+d" }, { patch: "@@\n+a" }];
   assert.deepEqual([...collapsedFiles(files, 4, 2)], []);
+});
+
+test("excludeQualifiers", () => {
+  assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
+  assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");
+  assert.equal(excludeQualifiers({ owners: [] }), "");
+  assert.equal(excludeQualifiers(null), "");
+  assert.equal(excludeQualifiers({}), "");
+  assert.equal(excludeQualifiers({ owners: "a" }), "");
+  assert.equal(excludeQualifiers({ owners: ["", " a ", 3, "b c"] }), " -user:a");
+});
+
+test("searchQuery adds exclusions", () => {
+  assert.equal(searchQuery("author:@me"), "is:pr is:open archived:false author:@me -user:bright-room-sandbox");
+  assert.equal(searchQuery("author:@me", { owners: [] }), "is:pr is:open archived:false author:@me");
+});
+test("rowBadge uses review state on created", () => {
+  assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "created"), { text: "Approved", tone: "ok" });
+  assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "review"), { text: "by x", tone: "mute" });
 });

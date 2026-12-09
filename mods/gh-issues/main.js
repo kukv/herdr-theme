@@ -63,7 +63,7 @@ export default class GhIssues extends View {
         let r;
         try {
           r = await fetchLists(this.gh, {
-            query: LIST_QUERY, tabs: ISSUE_TABS, toQuery: searchQuery, parsePage: parseSearchPage,
+            query: LIST_QUERY, tabs: ISSUE_TABS, toQuery: (q) => searchQuery(q, shared("gh.exclude")), parsePage: parseSearchPage,
           });
         } catch (e) {
           r = { state: "error", message: String(e?.message ?? e) };

@@ -71,7 +71,7 @@ export default class GhPrs extends View {
     cx.spawn(async (cx) => {
       let ok = false;
       try {
-        const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me") });
+        const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me", shared("gh.exclude")) });
         const count = r.data?.search?.issueCount;
         ok = r.state === "ok" && typeof count === "number";
         setShared("gh-prs.reviewCount", ok ? count : null);
@@ -93,7 +93,7 @@ export default class GhPrs extends View {
         let thrown = false;
         try {
           r = await fetchLists(this.gh, {
-            query: LIST_QUERY, tabs: PR_TABS, toQuery: searchQuery, parsePage: parseSearchPage,
+            query: LIST_QUERY, tabs: PR_TABS, toQuery: (q) => searchQuery(q, shared("gh.exclude")), parsePage: parseSearchPage,
           });
         } catch (e) {
           r = { state: "error", message: String(e?.message ?? e) };

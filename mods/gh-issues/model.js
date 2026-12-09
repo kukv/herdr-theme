@@ -181,6 +181,21 @@ export function updatedLabel(iso, now) {
   return r === "now" ? "Updated just now" : `Updated ${r} ago`;
 }
 
+// 一覧から外す owner。設定（shared の gh.exclude）がなければ既定を使う
+export const DEFAULT_EXCLUDE = { owners: ["bright-room-sandbox"] };
+
+// 検索に足す除外条件（先頭に空白付き）。owner は trim 後に空でなく空白を含まない文字列だけ使う
+export function excludeQualifiers(exclude = DEFAULT_EXCLUDE) {
+  const owners = exclude?.owners;
+  if (!Array.isArray(owners)) return "";
+  return owners
+    .filter((o) => typeof o === "string")
+    .map((o) => o.trim())
+    .filter((o) => o !== "" && !/\s/.test(o))
+    .map((o) => ` -user:${o}`)
+    .join("");
+}
+
 // --- end shared ---
 
 export const ISSUE_TABS = [
@@ -188,8 +203,8 @@ export const ISSUE_TABS = [
   { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
 ];
 
-export function searchQuery(q) {
-  return "is:issue is:open archived:false " + q;
+export function searchQuery(q, exclude = DEFAULT_EXCLUDE) {
+  return "is:issue is:open archived:false " + q + excludeQualifiers(exclude);
 }
 
 export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on Issue{number title url updatedAt repository{nameWithOwner} author{login} labels(first:1){nodes{name color}} comments{totalCount}}}}}`;

@@ -1065,7 +1065,8 @@ test("excludeQualifiers", () => {
   assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
   assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");
   assert.equal(excludeQualifiers({ owners: [] }), "");
-  assert.equal(excludeQualifiers(null), "");
+  // herdr の shared() は未設定のキーに null を返す（setShared(key, null) で消したときも同じ）
+  assert.equal(excludeQualifiers(null), " -user:bright-room-sandbox");
   assert.equal(excludeQualifiers({}), "");
   assert.equal(excludeQualifiers({ owners: "a" }), "");
   assert.equal(excludeQualifiers({ owners: ["", " a ", 3, "b c"] }), " -user:a");
@@ -1074,6 +1075,7 @@ test("excludeQualifiers", () => {
 test("searchQuery adds exclusions", () => {
   assert.equal(searchQuery("author:@me"), "is:pr is:open archived:false author:@me -user:bright-room-sandbox");
   assert.equal(searchQuery("author:@me", { owners: [] }), "is:pr is:open archived:false author:@me");
+  assert.equal(searchQuery("author:@me", null), "is:pr is:open archived:false author:@me -user:bright-room-sandbox");
 });
 test("rowBadge uses review state on created", () => {
   assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "created"), { text: "Approved", tone: "ok" });

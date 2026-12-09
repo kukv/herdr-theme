@@ -184,9 +184,10 @@ export function updatedLabel(iso, now) {
 // 一覧から外す owner。設定（shared の gh.exclude）がなければ既定を使う
 export const DEFAULT_EXCLUDE = { owners: ["bright-room-sandbox"] };
 
-// 検索に足す除外条件（先頭に空白付き）。owner は trim 後に空でなく空白を含まない文字列だけ使う
-export function excludeQualifiers(exclude = DEFAULT_EXCLUDE) {
-  const owners = exclude?.owners;
+// 検索に足す除外条件（先頭に空白付き）。owner は trim 後に空でなく空白を含まない文字列だけ使う。
+// shared() は未設定のキーに null を返すので、null も undefined と同じく既定を使う
+export function excludeQualifiers(exclude) {
+  const owners = (exclude ?? DEFAULT_EXCLUDE).owners;
   if (!Array.isArray(owners)) return "";
   return owners
     .filter((o) => typeof o === "string")

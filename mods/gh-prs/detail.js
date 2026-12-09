@@ -2,11 +2,11 @@ import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
-  PR_DETAIL_QUERY, commentArgs, failedRunIds, fetchErrorLine, jobLogArgs, parsePrDetail, parseRemotes,
-  parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, worktreePlan,
+  PR_DETAIL_QUERY, checkTotals, commentArgs, failedRunIds, fetchErrorLine, jobLogArgs, parsePrDetail, parseRemotes,
+  parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
-import { button, panelHeader } from "./ui.js";
+import { button, countTag, panelHeader } from "./ui.js";
 
 const DETAIL_TABS = [
   { key: "overview", label: "Overview" },
@@ -25,7 +25,7 @@ export function openDetail(view, repo, number, cx) {
   view.state.detail = {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
     busy: null, opError: "", confirm: null, confirmGen: 0,
-    method: null, admin: false, closing: false, showResolved: false,
+    method: null, methodOpen: false, admin: false, closing: false, openResolved: new Set(),
     expanded: new Set(), logs: new Map(),
   };
   view.state.detailTab = "overview";
@@ -248,11 +248,10 @@ function topBar(view) {
     .child(h_flex().id("gh-prs-back").flex_none().h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
       .on_click(act(view, () => closeDetail(view)))
-      .child("←").child("Pull requests"))
-    .child(h_flex().flex_1().min_w(0).justify_end().pr(6).text_size(11.5).text_color(t.muted)
+      .child(svg("mods/gh-prs/chevron-left.svg").size(14)).child("Pull requests"))
+    .child(div().flex_1().min_w(0).flex().justify_end().pr(6).text_size(11.5).text_color(t.muted)
       .font_family(String(settings().font_family))
-      .child(div().min_w(0).truncate().child(d.repo))
-      .child(div().flex_none().child(`#${d.number}`)));
+      .child(div().min_w(0).truncate().child(d.repo)));
 }
 
 function titleBlock(pr) {
@@ -264,28 +263,47 @@ function titleBlock(pr) {
   }[pr.state] ?? (pr.isDraft ? ["Draft", t.muted] : ["Open", t.ansi2]);
   return v_flex().flex_none().px(16).pt(2).pb(14).gap(8)
     .child(h_flex().gap(8).items_center()
-      .child(div().h(20).px(8).rounded_full().text_size(11.5).font_medium()
-        .bg(t.raised).text_color(color).child(label))
-      .child(div().text_size(12).text_color(t.muted).child(`#${pr.number}`)))
+      .child(h_flex().h(20).px(8).rounded_full().items_center().text_size(11.5).font_medium()
+        .bg(tintBg(color, 0.14)).text_color(color).child(label))
+      .child(div().text_size(12).text_color(t.muted).child(`#${pr.number}`))
+      .child(div().flex_1())
+      .child(div().text_size(11.5).text_color(t.ansi2).child(`+${pr.additions}`))
+      .child(div().text_size(11.5).text_color(t.ansi1).child(`\u2212${pr.deletions}`)))
     .child(div().text_size(16).font_semibold().line_height("23px").child(pr.title))
-    .child(h_flex().flex_wrap().gap(4).text_size(12).text_color(t.muted)
-      .child(`${pr.author} wants to merge into`)
+    .child(h_flex().flex_wrap().gap(4).text_size(12).line_height("19px").text_color(t.muted)
+      .child(`${pr.author} wants to merge ${pr.commitCount} commit${pr.commitCount === 1 ? "" : "s"} into`)
       .child(div().font_family(mono).text_color(t.foreground).child(pr.baseRefName))
       .child("from")
       .child(div().font_family(mono).text_color(t.foreground).child(pr.headRefName)));
 }
 
+// タブの件数: Commits はコミット数、Checks は passed/total（失敗があれば赤）
+function tabCount(pr, key, on) {
+  const t = theme();
+  if (key === "commits") return countTag(String(pr.commitCount), on);
+  if (key !== "checks") return null;
+  const c = checkTotals(pr.checks);
+  if (c.total === 0) return null;
+  const text = `${c.passed}/${c.total}`;
+  if (c.failed === 0) return countTag(text, on);
+  return div().flex_none().px(5).rounded(4).text_size(11).line_height("16px")
+    .bg(tintBg(t.ansi1, 0.14)).text_color(t.ansi1).child(text);
+}
+
 function tabs(view) {
   const t = theme();
   const cur = view.state.detailTab;
+  const pr = view.state.detail.pr;
   return h_flex().flex_none().gap(18).px(14).border_b_1().border_color(t.border).children(
     DETAIL_TABS.map((dt) => {
       const on = dt.key === cur;
-      return h_flex().id(`gh-prs-dtab-${dt.key}`).h(38).items_center().cursor_pointer()
+      const count = tabCount(pr, dt.key, on);
+      return h_flex().id(`gh-prs-dtab-${dt.key}`).h(38).px(1).gap(6).items_center().cursor_pointer()
         .text_size(12.5).border_b(2).border_color(on ? t.foreground : t.surface)
         .text_color(on ? t.foreground : t.muted)
         .on_click(act(view, () => { view.state.detailTab = dt.key; }))
-        .child(dt.label);
+        .child(dt.label)
+        .when(count !== null, (el) => el.child(count));
     }));
 }
 
@@ -461,10 +479,10 @@ function commentBar(view) {
       () => view.commentBox.set_value(""));
   };
   return h_flex().flex_none().gap(8).px(10).pt(10).items_end().border_t_1().border_color(t.border)
-    .child(Textarea.new(view.commentBox).flex_1().min_w(0).px(10).py(6).rounded(8)
-      .border_1().border_color(t.input).text_size(12))
+    .child(Textarea.new(view.commentBox).flex_1().min_w(0).min_h(32).px(10).py(6).rounded(8)
+      .border_1().border_color(t.border).text_size(12))
     .child(button("gh-prs-comment", d.busy === "comment" ? "Commenting…" : "Comment",
-      { h: 32, disabled: d.busy !== null, onClick: act(view, submit) }));
+      { h: 32, px: 14, disabled: d.busy !== null, onClick: act(view, submit) }));
 }
 
 function footer(view) {
@@ -476,12 +494,13 @@ function footer(view) {
       .border_t_1().border_color(t.border).child(d.opError)))
     .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)))
     .child(h_flex().gap(8).p(10)
+      .when(view.state.detailTab !== "overview", (el) => el.border_t_1().border_color(t.border))
       .child(button("gh-prs-open-browser", "Open in browser", {
         grow: true, h: 32,
         onClick: act(view, (_e, cx) => openUrl(view, cx, pr.url)),
       }))
       .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
-        .child(svg("mods/gh-prs/pr.svg").size(13)).child("Open in worktree"),
+        .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
       {
         grow: true, h: 32, kind: "primary", disabled: d.busy !== null,
         onClick: act(view, (_e, cx) => openWorktree(view, cx)),

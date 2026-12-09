@@ -32,7 +32,7 @@ export default class GhPrs extends View {
       cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
       return;
     }
-    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 2 });
+    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 1 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
     this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
     this.repoSearch.on("change", (_e, cx) => cx.notify());

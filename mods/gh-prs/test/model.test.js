@@ -37,6 +37,8 @@ import {
   checkTotals,
   groupCommitsByDate,
   mergeBlockers,
+  mergeBlocked,
+  hunkTail,
   tailLines,
   stripAnsi,
   mergeArgs,
@@ -558,6 +560,19 @@ test("mergeBlockers: the sentence for the force-merge warning", () => {
   );
   assert.equal(mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0), null);
   assert.equal(mergeBlockers({ checks: "passing", review: "none", conflicts: "unknown" }, 0), null);
+});
+
+test("mergeBlocked: requirements unmet for BLOCKED, BEHIND and DIRTY only", () => {
+  for (const s of ["BLOCKED", "BEHIND", "DIRTY"]) assert.equal(mergeBlocked(s), true, s);
+  for (const s of ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "DRAFT", null]) assert.equal(mergeBlocked(s), false, String(s));
+});
+
+test("hunkTail: the last lines of a diff hunk without the @@ header or the diff marker", () => {
+  const hunk = "@@ -1,5 +1,6 @@\n context\n-old line\n+const a = 1\n+  const b = 2\n end";
+  assert.deepEqual(hunkTail(hunk, 4), ["old line", "const a = 1", "  const b = 2", "end"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+only", 4), ["only"]);
+  assert.deepEqual(hunkTail("@@ -1 +1 @@", 4), []);
+  assert.deepEqual(hunkTail(null, 4), []);
 });
 
 test("stripAnsi", () => {

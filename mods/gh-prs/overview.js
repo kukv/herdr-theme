@@ -1,22 +1,23 @@
-import { div } from "gpui-kit";
-import { Checkbox, Input, TextView, Textarea, h_flex, v_flex } from "gpui-base";
+import { div, svg } from "gpui-kit";
+import { Checkbox, Input, Popover, TextView, Textarea, h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 import {
-  closeArgs, mergeArgs, quote, relativeTime, replyThreadMutation, resolveThreadMutation,
+  avatarColor, closeArgs, hunkTail, mergeArgs, mergeBlocked, mergeBlockers, quote, relativeTime,
+  replyThreadMutation, resolveThreadMutation, tintBg,
 } from "./model.js";
 import { act, askConfirm, runOp } from "./detail.js";
 import { button } from "./ui.js";
 
 const METHOD_LABELS = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" };
 const MERGE_LABELS = { squash: "Squash and merge", merge: "Create a merge commit", rebase: "Rebase and merge" };
+const HUNK_LINES = 4;
 
 function heading(text) {
   return div().text_size(12).font_medium().text_color(theme().muted).child(text);
 }
 
 function avatar(login) {
-  const t = theme();
-  return div().flex_none().size(20).rounded_full().bg(t.raised).flex().items_center().justify_center()
+  return div().flex_none().size(20).rounded_full().bg(avatarColor(login)).flex().items_center().justify_center()
     .text_size(10).child((login[0] ?? "?").toUpperCase());
 }
 
@@ -40,7 +41,9 @@ function statusBox(pr) {
     none: ["–", t.muted, "No checks", ""],
   }[pr.status.checks];
   const approved = pr.reviewers.filter((r) => r.state === "APPROVED").length;
-  const ofReviewers = pr.reviewers.length > 0 ? `${approved} of ${pr.reviewers.length} approved` : "";
+  // レビューが要らないときは「N of M approved」を出さない
+  const ofReviewers = pr.reviewers.length > 0 && pr.status.review !== "none"
+    ? `${approved} of ${pr.reviewers.length} approved` : "";
   const review = {
     approved: ["✓", t.ansi2, "Approved", ofReviewers],
     changes_requested: ["✕", t.ansi1, "Changes requested", ofReviewers],
@@ -52,7 +55,7 @@ function statusBox(pr) {
     conflicting: ["✕", t.ansi1, `Conflicts with ${pr.baseRefName}`, ""],
     unknown: ["●", t.muted, "Checking for conflicts", ""],
   }[pr.status.conflicts];
-  return v_flex().rounded(8).border_1().border_color(t.border).bg(t.raised)
+  return v_flex().rounded(8).border_1().border_color(t.border).bg(t.raised).overflow_hidden()
     .child(statusRow(...checks, false))
     .child(statusRow(...review, false))
     .child(statusRow(...conflicts, true));
@@ -81,12 +84,44 @@ function people(pr) {
           .child(div().flex_1().min_w(0).truncate().child(r.login))
           .child(div().flex_none().text_size(12).text_color(t[color]).child(label));
       }))))
-    .when(pr.labels.length > 0, (el) => el.child(v_flex().gap(8).child(heading("Labels"))
-      .child(h_flex().flex_wrap().gap(6).children(pr.labels.map((l) =>
-        h_flex().gap(5).px(8).py(2).rounded_full().border_1().border_color(t.input).items_center()
-          .text_size(11.5).text_color(t.foreground)
-          .child(div().size(7).rounded_full().bg(`#${l.color}`))
-          .child(l.name))))));
+    .when(pr.labels.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(pr.labels.map((l) =>
+      div().px(8).py(2).rounded_full().border_1().border_color(t.input)
+        .text_size(11.5).text_color(t.foreground).child(l.name)))));
+}
+
+// Merge の見出しの右の「Method {方法} ⌄」。押すと許可された方法だけのメニューを開く
+function methodMenu(view) {
+  const t = theme();
+  const d = view.state.detail;
+  const trigger = h_flex().id("gh-prs-method").flex_none().h(26).px(9).gap(6).rounded(7).items_center()
+    .border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer()
+    .child(div().text_color(t.muted).child("Method"))
+    .child(METHOD_LABELS[d.method])
+    .child(svg("mods/gh-prs/chevron-down.svg").flex_none().size(10).text_color(t.foreground));
+  const item = (m) => h_flex().id(`gh-prs-method-${m}`).h(30).px(8).gap(6).rounded(6).items_center()
+    .cursor_pointer().text_size(12.5).text_color(t.foreground)
+    .when(m === d.method, (el) => el.bg(t.selected))
+    .hover((s) => s.bg(t.hover))
+    .on_click((_e, cx) => { d.method = m; d.methodOpen = false; d.confirm = null; cx.notify(); })
+    .child(div().flex_none().w(14).child(m === d.method ? "✓" : ""))
+    .child(METHOD_LABELS[m]);
+  return Popover.new("gh-prs-method-menu").anchor("top_right").open(d.methodOpen)
+    .on_open_change((open, cx) => { d.methodOpen = open; d.confirm = null; cx.notify(); })
+    .trigger(trigger)
+    .content(v_flex().w(180).mt(4).p(4).bg(t.popover).border_1().border_color(t.input).rounded(9)
+      .shadow_lg().children(d.pr.mergeMethods.map(item)));
+}
+
+// Merge のボタン。条件を満たしていなければ無効、強制のときは ansi3 の色
+function mergeButton(label, { blocked, forcing, busy, onClick }) {
+  const t = theme();
+  const off = blocked && !forcing;
+  return h_flex().id("gh-prs-merge").flex_1().h(32).rounded(8).items_center().justify_center().text_size(12)
+    .bg(forcing ? t.ansi3 : off ? t.raised : t.solid)
+    .text_color(forcing ? t.background : off ? t.muted : t.solid_foreground)
+    .when(busy, (el) => el.opacity(0.5))
+    .when(!off && !busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click(onClick))
+    .child(label);
 }
 
 function mergeBox(view) {
@@ -94,7 +129,13 @@ function mergeBox(view) {
   const d = view.state.detail;
   const pr = d.pr;
   const busy = d.busy !== null;
+  const canMerge = !pr.isDraft && pr.mergeMethods.length > 0;
+  const blocked = mergeBlocked(pr.mergeStateStatus);
+  const forcing = pr.canAdmin && d.admin;
+  const warning = forcing
+    ? mergeBlockers(pr.status, pr.checks.filter((c) => c.state === "failure").length) : null;
   const merge = (_e, cx) => {
+    if (blocked && !forcing) return;
     if (d.confirm !== "merge") return askConfirm(view, cx, "merge");
     runOp(view, cx, "merge", () => view.gh.run(
       mergeArgs({ repo: d.repo, number: d.number, method: d.method, admin: pr.canAdmin && d.admin })),
@@ -109,35 +150,34 @@ function mergeBox(view) {
   const mergeLabel = d.busy === "merge" ? "Merging…"
     : d.confirm === "merge" ? "Confirm merge" : MERGE_LABELS[d.method];
   return v_flex().p(12).gap(10).rounded(8).border_1().border_color(t.border)
-    .child(heading("Merge"))
+    .child(h_flex().items_center().justify_between()
+      .child(heading("Merge"))
+      .when(canMerge, (el) => el.child(methodMenu(view))))
     .when(pr.isDraft, (el) => el.child(div().text_size(12).text_color(t.muted)
       .child("Draft — mark ready for review on GitHub to merge")))
-    .when(!pr.isDraft && pr.mergeMethods.length > 0, (el) => el
-      .child(h_flex().gap(2).p(2).rounded(7).bg(t.raised).children(pr.mergeMethods.map((m) =>
-        h_flex().id(`gh-prs-method-${m}`).flex_1().h(24).rounded(5).items_center().justify_center()
-          .text_size(12).cursor_pointer()
-          .when(m === d.method, (el) => el.bg(t.selected).text_color(t.foreground))
-          .when(m !== d.method, (el) => el.text_color(t.muted))
-          .on_click(act(view, () => { d.method = m; }))
-          .child(METHOD_LABELS[m]))))
-      .when(pr.canAdmin, (el) => el.child(Checkbox.new("gh-prs-admin").checked(d.admin)
-        .on_change((v, cx) => { d.confirm = null; d.admin = v; cx.notify(); })
-        .flex().gap(8).items_center().cursor_pointer().text_size(12.5)
-        .child(div().flex_none().size(14).rounded(3).border_1().items_center().justify_center()
-          .flex().text_size(10)
-          .border_color(d.admin ? t.ansi3 : t.input).bg(d.admin ? t.ansi3 : t.surface)
-          .text_color(t.surface).child(d.admin ? "✓" : ""))
-        .child("Merge without waiting for requirements (--admin)"))))
+    .when(canMerge && pr.canAdmin, (el) => el.child(Checkbox.new("gh-prs-admin").checked(d.admin)
+      .on_change((v, cx) => { d.confirm = null; d.admin = v; cx.notify(); })
+      .flex().gap(8).items_start().cursor_pointer().text_size(12.5).line_height("19px")
+      .child(div().flex_none().mt(3).size(14).rounded(3).border_1().items_center().justify_center()
+        .flex().text_size(10)
+        .border_color(d.admin ? t.ansi3 : t.input).bg(d.admin ? t.ansi3 : t.surface)
+        .text_color(t.surface).child(d.admin ? "✓" : ""))
+      .child(v_flex().min_w(0)
+        .child("Merge without waiting for requirements")
+        .child(div().text_size(11.5).line_height("17px").text_color(t.muted)
+          .child("Bypass branch rules (admin only)")))))
+    .when(warning !== null, (el) => el.child(div().px(8).py(6).rounded(6).bg(tintBg(t.ansi3, 0.1))
+      .text_size(11.5).line_height("17px").text_color(t.ansi3).child(warning)))
     .child(h_flex().gap(8)
-      .when(!pr.isDraft && pr.mergeMethods.length > 0, (el) => el.child(button("gh-prs-merge", mergeLabel,
-        { grow: true, h: 32, kind: "primary", disabled: busy, onClick: merge })))
+      .when(canMerge, (el) => el.child(mergeButton(mergeLabel, { blocked, forcing, busy, onClick: merge })))
       .child(button("gh-prs-close-open", "Close…", {
-        h: 32, disabled: busy, onClick: act(view, () => { d.closing = !d.closing; }),
+        h: 32, px: 14, disabled: busy, onClick: act(view, () => { d.closing = !d.closing; }),
       })))
     .when(d.closing, (el) => el.child(v_flex().gap(8).pt(10).border_t_1().border_color(t.border)
-      .child(div().text_size(12).text_color(t.muted).child("Comment (optional)"))
-      .child(Textarea.new(view.closeBox).w_full().px(10).py(8).rounded(8)
-        .border_1().border_color(t.input).text_size(12))
+      .child(v_flex().gap(6)
+        .child(div().text_size(12).text_color(t.muted).child("Comment (optional)"))
+        .child(Textarea.new(view.closeBox).w_full().h(60).px(10).py(8).rounded(8)
+          .border_1().border_color(t.input).focus((s) => s.border_color(t.accent)).text_size(12)))
       .child(h_flex().gap(8).justify_end()
         .child(button("gh-prs-close-cancel", "Cancel", {
           kind: "ghost", disabled: busy, onClick: act(view, () => { d.closing = false; }),
@@ -159,6 +199,10 @@ function commentItem(id, c, now, extra) {
       .when(extra !== null, (el) => el.child(extra)));
 }
 
+function threadWhere(th) {
+  return th.line == null ? th.path : `${th.path}:${th.line}`;
+}
+
 function thread(view, th, now) {
   const t = theme();
   const d = view.state.detail;
@@ -174,10 +218,15 @@ function thread(view, th, now) {
     const m = resolveThreadMutation(th.id);
     runOp(view, cx, `resolve:${th.id}`, () => view.gh.graphql(m.query, m.vars));
   };
-  const where = th.line == null ? th.path : `${th.path}:${th.line}`;
-  return v_flex().rounded(8).border_1().border_color(t.border)
+  const mono = String(settings().font_family);
+  const hunk = hunkTail(th.diffHunk, HUNK_LINES);
+  return v_flex().rounded(8).border_1().border_color(t.border).overflow_hidden()
     .child(div().px(10).py(6).bg(t.raised).border_b_1().border_color(t.border).text_size(11)
-      .text_color(t.muted).font_family(String(settings().font_family)).truncate().child(where))
+      .text_color(t.muted).font_family(mono).truncate().child(threadWhere(th)))
+    .when(hunk.length > 0, (el) => el.child(v_flex().px(10).py(6).bg(t.background)
+      .border_b_1().border_color(t.border).font_family(mono).text_size(11).line_height("17.6px")
+      .text_color(t.foreground)
+      .children(hunk.map((l) => div().whitespace_nowrap().truncate().child(l === "" ? " " : l)))))
     .child(v_flex().p(10).gap(10)
       .children(th.comments.map((c, i) => commentItem(`gh-prs-t-${th.id}-${i}`, c, now, null)))
       .when(!th.resolved && reply !== undefined, (el) => el
@@ -199,14 +248,22 @@ function threads(view, now) {
   return v_flex().gap(12)
     .child(heading("Review threads"))
     .children(open.map((th) => thread(view, th, now)))
-    .when(resolved.length > 0, (el) => el
-      .child(h_flex().id("gh-prs-resolved").h(34).px(10).gap(8).items_center().rounded(8)
-        .border_1().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer()
+    .children(resolved.map((th) => {
+      const shown = d.openResolved.has(th.id);
+      const row = h_flex().id(`gh-prs-resolved-${th.id}`).flex_none().h(34).px(10).gap(8).items_center()
+        .rounded(8).border_1().border_color(t.border).text_size(12).text_color(t.muted).cursor_pointer()
         .hover((s) => s.bg(t.hover))
-        .on_click(act(view, () => { d.showResolved = !d.showResolved; }))
-        .child(d.showResolved ? "▾" : "▸")
-        .child(`${resolved.length} resolved`))
-      .when(d.showResolved, (el) => el.children(resolved.map((th) => thread(view, th, now)))));
+        .on_click(act(view, () => {
+          if (shown) d.openResolved.delete(th.id);
+          else d.openResolved.add(th.id);
+        }))
+        .child(svg(`mods/gh-prs/${shown ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12))
+        .child(div().min_w(0).truncate().font_family(String(settings().font_family)).text_size(11)
+          .child(threadWhere(th)))
+        .child(div().flex_1())
+        .child(div().flex_none().child(`Resolved · ${th.comments.length}`));
+      return shown ? v_flex().gap(8).child(row).child(thread(view, th, now)) : row;
+    }));
 }
 
 function conversation(view, now) {

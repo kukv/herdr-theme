@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
 import { run, theme } from "herdr";
-import { matchRepos, repoCounts, repoOptions, updatedLabel } from "./model.js";
+import { matchRepos, repoCounts, repoOptions, tintBg, updatedLabel } from "./model.js";
 
 // 件数などを載せる小さな丸いラベル
 export function pill(text, bg, fg) {
@@ -17,16 +17,17 @@ export function countTag(text, active) {
     .child(text);
 }
 
-// 文字のボタン。kind は outline / primary / ghost / danger。disabled のときはクリックを無視する
-export function button(id, label, { onClick, disabled = false, kind = "outline", grow = false, h = 30 } = {}) {
+// 文字のボタン。kind は outline / primary / ghost / danger。disabled のときはクリックを無視する。
+// 高さ 32 のボタンは角丸 8
+export function button(id, label, { onClick, disabled = false, kind = "outline", grow = false, h = 30, px = 12 } = {}) {
   const t = theme();
   const look = {
     outline: (el) => el.border_1().border_color(t.input).text_color(t.foreground),
     primary: (el) => el.bg(t.solid).text_color(t.solid_foreground),
     ghost: (el) => el.text_color(t.muted),
-    danger: (el) => el.border_1().border_color(t.ansi1).text_color(t.ansi1),
+    danger: (el) => el.border_1().border_color(tintBg(t.ansi1, 0.5)).bg(tintBg(t.ansi1, 0.1)).text_color(t.ansi1),
   }[kind];
-  return look(h_flex().id(id).flex_none().h(h).px(12).rounded(7).items_center().justify_center()
+  return look(h_flex().id(id).flex_none().h(h).px(px).rounded(h >= 32 ? 8 : 7).items_center().justify_center()
     .text_size(12))
     .when(grow, (el) => el.flex_1())
     .when(disabled, (el) => el.opacity(0.5))

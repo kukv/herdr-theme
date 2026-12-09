@@ -417,6 +417,18 @@ export function mergeBlockers(status, failedCount) {
   return `The ${parts.join(" and the ")} will be skipped.`;
 }
 
+// 必須の条件（チェック、レビュー、最新化、コンフリクト）を満たしていないか。
+// UNSTABLE は必須でないチェックの失敗なのでマージできる。UNKNOWN は計算中なので止めない
+export function mergeBlocked(mergeStateStatus) {
+  return ["BLOCKED", "BEHIND", "DIRTY"].includes(mergeStateStatus);
+}
+
+// スレッドの diff hunk の最後の n 行。@@ の見出しと行頭の +/-/空白の印は外す
+export function hunkTail(diffHunk, n) {
+  if (!diffHunk) return [];
+  return diffHunk.split("\n").filter((l) => !l.startsWith("@@")).slice(-n).map((l) => l.slice(1));
+}
+
 export function failedRunIds(checks) {
   const ids = checks
     .filter((c) => c.kind === "run" && c.state === "failure" && c.runId != null)

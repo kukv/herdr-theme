@@ -621,6 +621,47 @@ export function collapsedFiles(files, budget, maxPerFile) {
   return out;
 }
 
+// 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。
+// 各階層はディレクトリ、ファイルの順に名前順。子がディレクトリ 1 つだけのディレクトリは a/b/ とまとめる
+export function fileTree(files) {
+  const root = { kind: "dir", key: "", name: "", children: [] };
+  files.forEach((f, index) => {
+    const parts = f.path.split("/");
+    let dir = root;
+    for (const part of parts.slice(0, -1)) {
+      const key = `${dir.key}${part}/`;
+      let next = dir.children.find((n) => n.kind === "dir" && n.key === key);
+      if (!next) {
+        next = { kind: "dir", key, name: `${part}/`, children: [] };
+        dir.children.push(next);
+      }
+      dir = next;
+    }
+    dir.children.push({ kind: "file", key: f.path, name: parts.at(-1), index, additions: f.additions, deletions: f.deletions });
+  });
+  const order = (a, b) =>
+    a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  const tidy = (n) => {
+    if (n.kind === "file") return n;
+    let d = n;
+    let name = n.name;
+    while (d.children.length === 1 && d.children[0].kind === "dir") {
+      d = d.children[0];
+      name += d.name;
+    }
+    return { kind: "dir", key: d.key, name, children: d.children.map(tidy).sort(order) };
+  };
+  return root.children.map(tidy).sort(order);
+}
+
+// ツリーで描画する行。閉じたディレクトリ（collapsed に key がある）の中身は出さない
+export function visibleTreeRows(nodes, collapsed, depth = 0) {
+  return nodes.flatMap((node) => [
+    { node, depth },
+    ...(node.kind === "dir" && !collapsed.has(node.key) ? visibleTreeRows(node.children, collapsed, depth + 1) : []),
+  ]);
+}
+
 // --- Open in worktree (PR only) ---
 export function parseRemote(url) {
   const m =

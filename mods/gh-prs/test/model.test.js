@@ -69,6 +69,8 @@ import {
   reviewTabProps,
   limitPatch,
   collapsedFiles,
+  fileTree,
+  visibleTreeRows,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1073,3 +1075,23 @@ test("opSettled", () => {
 
 test("reviewTabProps: the props of the herdr tab that reviews a pull request", () =>
   assert.deepEqual(reviewTabProps("o/r", 3), { view: "review", repo: "o/r", number: 3 }));
+
+const F = (path) => ({ path, additions: 1, deletions: 0 });
+test("fileTree", () => {
+  const t = fileTree([F("README.md"), F("mods/gh-prs/model.js"), F("mods/gh-prs/diff.js"), F("mods/gh-issues/x.js"), F("docs/a/b/c.md")]);
+  assert.deepEqual(t.map((n) => [n.kind, n.name]), [["dir", "docs/a/b/"], ["dir", "mods/"], ["file", "README.md"]]);
+  const mods = t[1];
+  assert.deepEqual(mods.children.map((n) => n.name), ["gh-issues/", "gh-prs/"]);
+  assert.deepEqual(mods.children[1].children.map((n) => [n.name, n.index]), [["diff.js", 2], ["model.js", 1]]);
+  assert.equal(t[0].key, "docs/a/b/");
+});
+test("fileTree keeps a file and a dir with the same name apart", () => {
+  const t = fileTree([F("a"), F("a/b")]);
+  assert.deepEqual(t.map((n) => [n.kind, n.key]), [["dir", "a/"], ["file", "a"]]);
+});
+test("visibleTreeRows", () => {
+  const t = fileTree([F("x/a.js"), F("x/y/b.js"), F("c.js")]);
+  assert.deepEqual(visibleTreeRows(t, new Set()).map((r) => [r.node.name, r.depth]),
+    [["x/", 0], ["y/", 1], ["b.js", 2], ["a.js", 1], ["c.js", 0]]);
+  assert.deepEqual(visibleTreeRows(t, new Set(["x/"])).map((r) => r.node.name), ["x/", "c.js"]);
+});

@@ -1,17 +1,23 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
+import { renderTree, treeToggle } from "./tree.js";
 import { collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
 // 大きなコミットで描画が止まらないよう、1 ファイルの行数と、最初から開いておく行数の合計を抑える
 const MAX_FILE_LINES = 300;
 const OPEN_BUDGET = 1500;
+// 1 フレームの長さ。ファイルへ飛ぶとき、2 回目のスクロールを次のフレームまで待つ
+const FRAME_MS = 16;
 
 // herdr のメインのタブに開くコミットの画面。props は commitTabProps(repo, sha)
 export function initCommitTab(view, p, cx) {
-  view.commit = { repo: p.repo, sha: p.sha, phase: "loading", data: null, message: "", collapsed: new Set() };
+  view.commit = {
+    repo: p.repo, sha: p.sha, phase: "loading", data: null, message: "", collapsed: new Set(),
+    tree: { collapsed: new Set(), hidden: false }, scroll: ScrollHandle.new(),
+  };
   loadCommit(view, cx);
 }
 
@@ -54,7 +60,8 @@ function header(view) {
       .child(h_flex().id("gh-prs-commit-browser").flex_none().size(28).rounded(6).items_center().justify_center()
         .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
         .on_click(() => exec("open", [d.url]).catch(() => {}))
-        .child(svg("mods/gh-prs/external.svg").size(13))))
+        .child(svg("mods/gh-prs/external.svg").size(13)))
+      .child(treeToggle(c.tree, "gh-prs-commit")))
     .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
       .child(div().child(d.author))
       .when(d.date !== null, (el) => el.child(div().child(`· ${relativeTime(d.date, Date.now())}`)))
@@ -93,7 +100,20 @@ function fileCard(view, f, i) {
     })));
 }
 
-// コミットの画面: 見出しと、変更ファイルごとの diff
+// ツリーで選んだファイルのカードを開き、その見出しが上に来るまでスクロールする。
+// ScrollHandle.scroll_to_item は最小の移動で見せるだけなので、下にあるカードは下端に揃ってしまう。
+// いったん最後のカードまで送り、次のフレームで戻すと、上から近づくので見出しが上に揃う
+function showFile(c, i, cx) {
+  c.collapsed.delete(i);
+  c.scroll.scroll_to_item(c.data.files.length - 1);
+  cx.notify();
+  cx.timer.after(FRAME_MS, (cx) => {
+    c.scroll.scroll_to_item(i);
+    cx.notify();
+  });
+}
+
+// コミットの画面: 見出しと、左にファイルのツリー、右に変更ファイルごとの diff
 export function renderCommitTab(view, _cx) {
   const t = theme();
   const c = view.commit;
@@ -117,6 +137,13 @@ export function renderCommitTab(view, _cx) {
   }
   return root
     .child(header(view))
-    .child(v_flex().id("gh-prs-commit-files").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
-      .children(c.data.files.map((f, i) => fileCard(view, f, i))));
+    .child(h_flex().flex_1().min_h(0).items_start()
+      .when(!c.tree.hidden, (el) => el.child(renderTree(c.tree, c.data.files, {
+        idPrefix: "gh-prs-commit",
+        onFile: (i, cx) => showFile(c, i, cx),
+      })))
+      // scroll_to_item はカードの位置で数えるので、カードを直接の子にする
+      .child(v_flex().id("gh-prs-commit-files").flex_1().min_w(0).h_full().track_scroll(c.scroll)
+        .overflow_y_scrollbar().p(14).gap(10)
+        .children(c.data.files.map((f, i) => fileCard(view, f, i)))));
 }

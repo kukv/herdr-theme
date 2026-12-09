@@ -1,22 +1,42 @@
-import { View, div } from "gpui-kit";
-import { v_flex } from "gpui-base";
-import { checking, exec, home, props, setShared, shared, theme, window } from "herdr";
+import { View } from "gpui-kit";
+import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
-import { COUNT_QUERY, registerPanel, searchQuery } from "./model.js";
+import {
+  COUNT_QUERY, PR_TABS, normalizeRepo, parseCommand, registerPanel, repoOptions, searchQuery,
+} from "./model.js";
 import { renderButton } from "./button.js";
+import { fetchLists, renderList } from "./list.js";
 
 const COUNT_INTERVAL = 300000;
+const LIST_INTERVAL = 300000;
 
 export default class GhPrs extends View {
   init(_props, cx) {
+    this.state = {
+      phase: "loading", tab: PR_TABS[0].key, repo: null, lists: null,
+      message: "", searched: [], detail: null,
+    };
+    this.loading = false;
+    this.menuOpen = false;
     if (checking()) return;
     const panels = registerPanel(shared("workspace.panels"), "gh-prs");
     if (panels) setShared("workspace.panels", panels);
+    this.gh = makeGh({ exec, home: home() });
     if (props()?.view === "button") {
-      this.gh = makeGh({ exec, home: home() });
       this.fetchCount(cx);
       cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
+      return;
     }
+    this.refresh(cx);
+    cx.timer.every(LIST_INTERVAL, (cx) => {
+      if (window()?.visible !== false) this.refresh(cx);
+    });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        this.handleCommand(await nextCommand(), cx);
+        cx.notify();
+      }
+    });
   }
 
   // Review requested の件数だけを取り、shared でボタンに渡す。失敗したときは書かない
@@ -29,11 +49,57 @@ export default class GhPrs extends View {
     });
   }
 
+  // 一覧を取り直す。取得中に来た更新は無視する
+  refresh(cx) {
+    if (this.loading) return;
+    this.loading = true;
+    if (this.state.phase !== "ready") this.state.phase = "loading";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let r;
+      try {
+        r = await fetchLists(this.gh);
+      } catch (e) {
+        r = { state: "error", message: String(e?.message ?? e) };
+      }
+      const s = this.state;
+      if (r.state === "ok") {
+        s.lists = r.lists;
+        s.repo = normalizeRepo(s.repo, repoOptions(r.lists));
+        s.phase = "ready";
+        setShared("gh-prs.reviewCount", r.lists.review.count);
+      } else {
+        s.phase = r.state;
+        s.message = r.message ?? "";
+        s.searched = r.searched ?? [];
+        this.menuOpen = false;
+      }
+      this.loading = false;
+      cx.notify();
+    });
+  }
+
+  openDetail(repo, number, cx) {
+    this.state.detail = { repo, number };
+    this.menuOpen = false;
+    cx.notify();
+  }
+
+  handleCommand(s, cx) {
+    const c = parseCommand(s);
+    if (!c) return;
+    if (c.kind === "refresh") this.refresh(cx);
+    else if (c.kind === "tab") {
+      if (PR_TABS.some((t) => t.key === c.name)) {
+        this.state.tab = c.name;
+        this.state.detail = null;
+      }
+    } else if (c.kind === "open") this.openDetail(c.repo, c.number, cx);
+    else if (c.kind === "back") this.state.detail = null;
+  }
+
   render(cx) {
     if (props()?.view === "button") return renderButton(this, cx);
-    // 仮実装 (Task 9 で置き換える)
-    const t = theme();
-    return v_flex().size_full().bg(t.surface).p(10).text_size(12).text_color(t.foreground)
-      .child(div().child("Pull requests"));
+    return renderList(this, cx);
   }
 }

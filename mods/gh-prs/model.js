@@ -579,6 +579,85 @@ export function parseCommitFiles(stdout) {
   };
 }
 
+// --- レビュー ---
+export const REVIEW_HEAD_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id number title url state headRefOid viewerDidAuthor additions deletions}}}`;
+
+export function parseReviewHead(data) {
+  const pr = data.repository.pullRequest;
+  return {
+    id: pr.id,
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    state: pr.state,
+    headRefOid: pr.headRefOid,
+    viewerDidAuthor: pr.viewerDidAuthor,
+    additions: pr.additions,
+    deletions: pr.deletions,
+  };
+}
+
+export function prFilesArgs({ repo, number }) {
+  return ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${number}/files?per_page=100`];
+}
+
+// --slurp のページの配列を、1 つのファイルの配列にする
+export function parsePrFiles(stdout) {
+  return JSON.parse(stdout).flat().map((f) => ({
+    path: f.filename,
+    previous: f.previous_filename ?? null,
+    status: f.status,
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    patch: f.patch ?? null,
+  }));
+}
+
+// diff の行に付けられるコメントの位置。付けられない行（hunk 見出し・note）は null
+export function reviewPosition(line) {
+  if (line.kind === "add" || line.kind === "context") return { line: line.newLine, side: "RIGHT" };
+  if (line.kind === "del") return { line: line.oldLine, side: "LEFT" };
+  return null;
+}
+
+export function draftKey(repo, number) {
+  return `gh-prs.review.${repo}#${number}`;
+}
+
+// 今の diff に、下書きの行（同じ path・line・side、表示の上限内）がない下書きの id
+export function outdatedDrafts(drafts, files) {
+  const positions = new Map();
+  for (const f of files) {
+    const set = new Set();
+    for (const l of limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES).lines) {
+      const p = reviewPosition(l);
+      if (p) set.add(`${p.side}:${p.line}`);
+    }
+    positions.set(f.path, set);
+  }
+  return new Set(drafts.filter((d) => !positions.get(d.path)?.has(`${d.side}:${d.line}`)).map((d) => d.id));
+}
+
+export function reviewEvents(viewerDidAuthor) {
+  return viewerDidAuthor ? ["COMMENT"] : ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
+}
+
+export function canSubmitReview({ event, body, drafts }) {
+  return event === "APPROVE" || body.trim() !== "" || drafts.length > 0;
+}
+
+// threads は gh api graphql に配列のオブジェクトを変数で渡す方法が確かでないため、
+// JSON.stringify で文字列をエスケープしてクエリに埋める（side は enum なのでクォートなし）
+export function submitReviewMutation({ pullRequestId, commitOID, event, body, drafts }) {
+  const threads = drafts
+    .map((d) => `{path:${JSON.stringify(d.path)},line:${d.line},side:${d.side},body:${JSON.stringify(d.body)}}`)
+    .join(",");
+  return {
+    query: `mutation($pullRequestId:ID!,$commitOID:GitObjectID,$event:PullRequestReviewEvent!,$body:String){addPullRequestReview(input:{pullRequestId:$pullRequestId,commitOID:$commitOID,event:$event,body:$body,threads:[${threads}]}){pullRequestReview{id}}}`,
+    vars: { pullRequestId, commitOID, event, body },
+  };
+}
+
 // diff の追加行・削除行の背景の濃さ（tintBg の alpha）
 export const DIFF_ALPHA = 0.35;
 
@@ -603,6 +682,9 @@ export function numberedPatchLines(patch) {
     return { kind: "context", text, oldLine: oldLine++, newLine: newLine++ };
   });
 }
+
+// 大きなコミットで描画が止まらないよう、1 ファイルに出す diff の行数の上限
+export const MAX_FILE_LINES = 300;
 
 // 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
 export function limitPatch(lines, max) {

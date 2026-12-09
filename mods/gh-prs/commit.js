@@ -3,11 +3,10 @@ import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, treeToggle } from "./tree.js";
-import { collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
+import { MAX_FILE_LINES, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
-// 大きなコミットで描画が止まらないよう、1 ファイルの行数と、最初から開いておく行数の合計を抑える
-const MAX_FILE_LINES = 300;
+// 大きなコミットで描画が止まらないよう、最初から開いておく行数の合計を抑える（1 ファイルの上限は MAX_FILE_LINES）
 const OPEN_BUDGET = 1500;
 // 1 フレームの長さ。ファイルへ飛ぶとき、2 回目のスクロールを次のフレームまで待つ
 const FRAME_MS = 16;

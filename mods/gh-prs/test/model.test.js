@@ -68,6 +68,16 @@ import {
   commitTabProps,
   reviewTabProps,
   limitPatch,
+  parsePrFiles,
+  reviewPosition,
+  outdatedDrafts,
+  reviewEvents,
+  canSubmitReview,
+  submitReviewMutation,
+  prFilesArgs,
+  draftKey,
+  parseReviewHead,
+  REVIEW_HEAD_QUERY,
   collapsedFiles,
   fileTree,
   visibleTreeRows,
@@ -1094,4 +1104,66 @@ test("visibleTreeRows", () => {
   assert.deepEqual(visibleTreeRows(t, new Set()).map((r) => [r.node.name, r.depth]),
     [["x/", 0], ["y/", 1], ["b.js", 2], ["a.js", 1], ["c.js", 0]]);
   assert.deepEqual(visibleTreeRows(t, new Set(["x/"])).map((r) => r.node.name), ["x/", "c.js"]);
+});
+
+test("parsePrFiles flattens pages", () => {
+  const files = parsePrFiles(readFileSync(new URL("./fixtures/pr-files.json", import.meta.url), "utf8"));
+  assert.equal(files.length, 3);
+  assert.equal(files[0].previous, "old/name.js");
+  assert.equal(files[1].patch, null);
+});
+test("reviewPosition", () => {
+  const ls = numberedPatchLines("@@ -1,2 +1,2 @@\n a\n-b\n+c");
+  assert.deepEqual(ls.map(reviewPosition), [null, { line: 1, side: "RIGHT" }, { line: 2, side: "LEFT" }, { line: 2, side: "RIGHT" }]);
+  assert.equal(reviewPosition({ kind: "note", text: "\\ x", oldLine: null, newLine: null }), null);
+});
+test("outdatedDrafts", () => {
+  const files = [{ path: "a.js", patch: "@@ -1 +1 @@\n-x\n+y" }, { path: "bin", patch: null }];
+  const drafts = [
+    { id: "1", path: "a.js", line: 1, side: "RIGHT", body: "ok" },
+    { id: "2", path: "a.js", line: 9, side: "RIGHT", body: "gone line" },
+    { id: "3", path: "gone.js", line: 1, side: "RIGHT", body: "gone file" },
+    { id: "4", path: "bin", line: 1, side: "RIGHT", body: "no patch" },
+  ];
+  assert.deepEqual([...outdatedDrafts(drafts, files)].sort(), ["2", "3", "4"]);
+});
+test("outdatedDrafts treats lines past the display cap as outdated", () => {
+  const patch = "@@ -1,0 +1,400 @@\n" + Array.from({ length: 400 }, (_, i) => `+l${i}`).join("\n");
+  const files = [{ path: "big.js", patch }];
+  const drafts = [
+    { id: "in", path: "big.js", line: 200, side: "RIGHT", body: "x" },
+    { id: "out", path: "big.js", line: 350, side: "RIGHT", body: "x" },
+  ];
+  assert.deepEqual([...outdatedDrafts(drafts, files)], ["out"]);
+});
+test("reviewEvents", () => {
+  assert.deepEqual(reviewEvents(true), ["COMMENT"]);
+  assert.deepEqual(reviewEvents(false), ["COMMENT", "APPROVE", "REQUEST_CHANGES"]);
+});
+test("canSubmitReview", () => {
+  assert.equal(canSubmitReview({ event: "APPROVE", body: "", drafts: [] }), true);
+  assert.equal(canSubmitReview({ event: "COMMENT", body: "  ", drafts: [] }), false);
+  assert.equal(canSubmitReview({ event: "REQUEST_CHANGES", body: "fix", drafts: [] }), true);
+  assert.equal(canSubmitReview({ event: "COMMENT", body: "", drafts: [{}] }), true);
+});
+test("submitReviewMutation escapes text", () => {
+  const { query, vars } = submitReviewMutation({
+    pullRequestId: "PR_1", commitOID: "abc", event: "COMMENT", body: "sum",
+    drafts: [{ id: "1", path: 'a "q".js', line: 3, side: "LEFT", body: 'line1\nline2 "x" \\ 😀' }],
+  });
+  assert.deepEqual(vars, { pullRequestId: "PR_1", commitOID: "abc", event: "COMMENT", body: "sum" });
+  assert.match(query, /path:"a \\"q\\".js"/);
+  assert.match(query, /line:3,side:LEFT/);
+  assert.ok(query.includes(JSON.stringify('line1\nline2 "x" \\ 😀')));
+  assert.match(query, /addPullRequestReview\(input:\{pullRequestId:\$pullRequestId,commitOID:\$commitOID,event:\$event,body:\$body,threads:\[/);
+  assert.match(query, /^mutation\(\$pullRequestId:ID!,\$commitOID:GitObjectID,\$event:PullRequestReviewEvent!,\$body:String\)\{/);
+});
+test("prFilesArgs and draftKey", () => {
+  assert.deepEqual(prFilesArgs({ repo: "o/r", number: 3 }), ["api", "--paginate", "--slurp", "repos/o/r/pulls/3/files?per_page=100"]);
+  assert.equal(draftKey("o/r", 3), "gh-prs.review.o/r#3");
+});
+test("parseReviewHead", () => {
+  const pullRequest = { id: "PR_1", number: 3, title: "t", url: "u", state: "OPEN", headRefOid: "abc", viewerDidAuthor: false, additions: 4, deletions: 5 };
+  assert.deepEqual(parseReviewHead({ repository: { pullRequest } }), pullRequest);
+  assert.match(REVIEW_HEAD_QUERY, /headRefOid viewerDidAuthor/);
 });

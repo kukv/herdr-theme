@@ -22,6 +22,9 @@ import {
   repoOptions,
   filterByRepo,
   tabCounts,
+  repoCounts,
+  matchRepos,
+  updatedLabel,
   normalizeRepo,
   splitRepo,
   ISSUE_DETAIL_QUERY,
@@ -227,6 +230,23 @@ test("filterByRepo", () => {
 test("tabCounts", () => {
   assert.deepEqual(tabCounts(listsOf(), null), { created: 2, assigned: 3 });
   assert.deepEqual(tabCounts(listsOf(), W), { created: 1, assigned: 1 });
+});
+
+test("repoCounts: rows of every tab, per repo", () =>
+  assert.deepEqual(repoCounts(listsOf()), { [W]: 2, [G]: 3 }));
+
+test("matchRepos: case-insensitive substring, blank keeps all", () => {
+  assert.deepEqual(matchRepos([G, W], ""), [G, W]);
+  assert.deepEqual(matchRepos([G, W], "  "), [G, W]);
+  assert.deepEqual(matchRepos([G, W], "WID"), [W]);
+  assert.deepEqual(matchRepos([G, W], "nothing"), []);
+});
+
+test("updatedLabel", () => {
+  const now = Date.parse("2026-12-09T12:00:00Z");
+  assert.equal(updatedLabel("2026-12-09T11:59:30Z", now), "Updated just now");
+  assert.equal(updatedLabel("2026-12-09T11:59:00Z", now), "Updated 1m ago");
+  assert.equal(updatedLabel("2026-12-09T10:00:00Z", now), "Updated 2h ago");
 });
 
 test("normalizeRepo", () => {

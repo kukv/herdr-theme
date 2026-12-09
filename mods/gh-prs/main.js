@@ -1,5 +1,5 @@
 import { View } from "gpui-kit";
-import { TextareaState } from "gpui-base";
+import { InputState, TextareaState } from "gpui-base";
 import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
 import {
@@ -8,6 +8,7 @@ import {
 } from "./model.js";
 import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
+import { closeRepoMenu } from "./ui.js";
 import { closeDetail, openDetail, renderDetail } from "./detail.js";
 
 const COUNT_INTERVAL = 300000;
@@ -21,6 +22,7 @@ export default class GhPrs extends View {
     };
     this.loading = false;
     this.menuOpen = false;
+    this.updatedAt = null;
     if (checking()) return;
     const panels = registerPanel(shared("workspace.panels"), "gh-prs");
     if (panels) setShared("workspace.panels", panels);
@@ -32,6 +34,8 @@ export default class GhPrs extends View {
     }
     this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 2 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
+    this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
+    this.repoSearch.on("change", (_e, cx) => cx.notify());
     this.replies = new Map();
     this.refresh(cx);
     cx.timer.every(LIST_INTERVAL, (cx) => {
@@ -85,12 +89,13 @@ export default class GhPrs extends View {
           s.lists = r.lists;
           s.repo = normalizeRepo(s.repo, repoOptions(r.lists));
           s.phase = "ready";
+          this.updatedAt = new Date().toISOString();
           setShared("gh-prs.reviewCount", r.lists.review.count);
         } else {
           s.phase = r.state;
           s.message = r.message ?? "";
           s.searched = r.searched ?? [];
-          this.menuOpen = false;
+          closeRepoMenu(this);
           setShared("gh-prs.reviewCount", null);
         }
       } finally {
@@ -101,7 +106,7 @@ export default class GhPrs extends View {
   }
 
   openDetail(repo, number, cx) {
-    this.menuOpen = false;
+    closeRepoMenu(this);
     openDetail(this, repo, number, cx);
   }
 

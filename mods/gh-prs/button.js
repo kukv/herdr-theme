@@ -1,3 +1,4 @@
+import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run, shared, theme } from "herdr";
 import { isPanelOpen, togglePanelCommands } from "./model.js";
@@ -18,8 +19,9 @@ export function renderButton(_view, _cx) {
     .on_click(() => {
       for (const [name, args] of togglePanelCommands(layout(), PANEL_ID)) run(name, args);
     })
+    .child(svg("mods/gh-prs/pr.svg").size(14))
     .child("Pull requests")
     .when(typeof count === "number" && count >= 1, (el) =>
-      el.child(pill(String(count), t.blocked, t.background)));
+      el.child(pill(String(count), t.ansi3, t.background)));
   return h_flex().size_full().items_center().child(button);
 }

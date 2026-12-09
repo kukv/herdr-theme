@@ -138,21 +138,27 @@ function topBar(view) {
   const t = theme();
   const d = view.state.detail;
   return h_flex().flex_none().h(36).px(8).items_center().justify_between()
-    .child(h_flex().id("gh-prs-back").h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
+    .child(h_flex().id("gh-prs-back").flex_none().h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
       .on_click(act(view, () => closeDetail(view)))
       .child("←").child("Pull requests"))
-    .child(div().min_w(0).truncate().pr(6).text_size(11.5).text_color(t.muted)
-      .font_family(String(settings().font_family)).child(`${d.repo}#${d.number}`));
+    .child(h_flex().flex_1().min_w(0).justify_end().pr(6).text_size(11.5).text_color(t.muted)
+      .font_family(String(settings().font_family))
+      .child(div().min_w(0).truncate().child(d.repo))
+      .child(div().flex_none().child(`#${d.number}`)));
 }
 
 function titleBlock(pr) {
   const t = theme();
   const mono = String(settings().font_family);
+  const [label, color] = {
+    MERGED: ["Merged", t.ansi5],
+    CLOSED: ["Closed", t.ansi1],
+  }[pr.state] ?? (pr.isDraft ? ["Draft", t.muted] : ["Open", t.ansi2]);
   return v_flex().flex_none().px(16).pt(2).pb(14).gap(8)
     .child(h_flex().gap(8).items_center()
       .child(div().h(20).px(8).rounded_full().text_size(11.5).font_medium()
-        .bg(t.raised).text_color(pr.isDraft ? t.muted : t.ansi2).child(pr.isDraft ? "Draft" : "Open"))
+        .bg(t.raised).text_color(color).child(label))
       .child(div().text_size(12).text_color(t.muted).child(`#${pr.number}`)))
     .child(div().text_size(16).font_semibold().line_height("23px").child(pr.title))
     .child(h_flex().flex_wrap().gap(4).text_size(12).text_color(t.muted)

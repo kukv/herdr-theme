@@ -209,7 +209,8 @@ function threads(view, now) {
 function conversation(view, now) {
   const d = view.state.detail;
   const quoteReply = (c) => act(view, () => {
-    view.commentBox.set_value(quote(c.body));
+    const cur = view.commentBox.value();
+    view.commentBox.set_value(cur.trim() === "" ? quote(c.body) : `${cur.replace(/\n+$/, "")}\n\n${quote(c.body)}`);
     view.commentBox.focus();
   });
   return v_flex().gap(12)
@@ -227,7 +228,7 @@ export function renderOverview(view, _cx) {
     .child(statusBox(pr))
     .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
     .child(people(pr))
-    .child(mergeBox(view))
+    .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)))
     .when(pr.threads.length > 0, (el) => el.child(threads(view, now)))
     .when(pr.comments.length > 0, (el) => el.child(conversation(view, now)));
 }

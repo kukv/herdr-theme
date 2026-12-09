@@ -258,6 +258,12 @@ test("parsePrDetail basics", () => {
   assert.equal(d.body, "Adds a cache.");
 });
 
+test("parsePrDetail state", () => {
+  assert.equal(detail().state, "OPEN");
+  assert.equal(detail((r, pr) => { pr.state = "MERGED"; }).state, "MERGED");
+  assert.equal(detail((r, pr) => { pr.state = "CLOSED"; }).state, "CLOSED");
+});
+
 test("parsePrDetail headOwner null and not cross-repo", () => {
   const d = detail((r, pr) => {
     pr.isCrossRepository = false;

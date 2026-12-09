@@ -235,6 +235,7 @@ export function parsePrDetail(data, repo) {
     number: pr.number,
     title: pr.title,
     url: pr.url,
+    state: pr.state,
     isDraft: pr.isDraft,
     author: pr.author?.login ?? "ghost",
     body: pr.body || "No description provided.",

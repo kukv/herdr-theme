@@ -91,6 +91,9 @@ import {
   openCard,
   fileTree,
   visibleTreeRows,
+  diffRows,
+  estimateTextHeight,
+  contentWidth,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1169,12 +1172,13 @@ test("outdatedDrafts", () => {
   ];
   assert.deepEqual([...outdatedDrafts(drafts, files)].sort(), ["2", "3", "4"]);
 });
-test("outdatedDrafts treats lines past the display cap as outdated", () => {
+test("outdatedDrafts looks at every line of a large file", () => {
   const patch = "@@ -1,0 +1,400 @@\n" + Array.from({ length: 400 }, (_, i) => `+l${i}`).join("\n");
   const files = [{ path: "big.js", patch }];
   const drafts = [
     { id: "in", path: "big.js", line: 200, side: "RIGHT", body: "x" },
-    { id: "out", path: "big.js", line: 350, side: "RIGHT", body: "x" },
+    { id: "far", path: "big.js", line: 350, side: "RIGHT", body: "x" },
+    { id: "out", path: "big.js", line: 401, side: "RIGHT", body: "x" },
   ];
   assert.deepEqual([...outdatedDrafts(drafts, files)], ["out"]);
 });
@@ -1334,4 +1338,110 @@ test("openCard opens the card and closes the farthest open cards until the total
   assert.deepEqual([...openCard([100, 2000, 100], new Set([1]), 1, 1500)].sort(), [0, 2]);
   // 同じ距離なら後ろのカードを先に閉じる
   assert.deepEqual([...openCard([800, 600, 600], new Set([1]), 1, 1500)].sort(), [2]);
+});
+
+// --- diff の仮想リスト ---
+test("estimateTextHeight: 19px per wrapped line, 7px per half-width and 13px per full-width character", () => {
+  assert.equal(estimateTextHeight("abc", 700), 19);
+  assert.equal(estimateTextHeight("", 700), 19);
+  // 100 文字 × 7px = 700px は 350px の幅で 2 行
+  assert.equal(estimateTextHeight("a".repeat(100), 350), 38);
+  assert.equal(estimateTextHeight("a".repeat(101), 350), 57);
+  // 全角 30 文字 × 13px = 390px は 200px の幅で 2 行
+  assert.equal(estimateTextHeight("あ".repeat(30), 200), 38);
+  // 段落ごとに数える（空の段落も 1 行）
+  assert.equal(estimateTextHeight("a\n\nb", 700), 57);
+});
+
+test("contentWidth: the longest line plus the number and sign columns, at least the view width", () => {
+  const patches = [numberedPatchLines("@@ -1 +1 @@\n-ab\n+abcdef"), numberedPatchLines("@@ -1 +1 @@\n+あい")];
+  // 一番長いのは "@@ -1 +1 @@"（11 文字 × 7px）。番号と記号の欄 124px と余白 24px を足す
+  assert.equal(contentWidth(patches, 0), 11 * 7 + 124 + 24);
+  assert.equal(contentWidth(patches, 1000), 1000);
+  // 全角は 2 文字、タブは 4 文字に数える
+  assert.equal(contentWidth([numberedPatchLines("@@ -1 +1 @@\n+あいうえおか\tx")], 0), (1 + 12 + 4 + 1) * 7 + 124 + 24);
+  assert.equal(contentWidth([[]], 300), 300);
+});
+
+const ROW_FILES = [
+  { path: "a.js", patch: "@@ -1,2 +1,2 @@\n a\n-b\n+c" },
+  { path: "bin", patch: null },
+  { path: "c.js", patch: "@@ -1 +1 @@\n-x\n+y" },
+];
+const rowsOf = (over = {}) => {
+  const files = over.files ?? ROW_FILES;
+  return diffRows({
+    files, patches: files.map((f) => numberedPatchLines(f.patch)),
+    collapsed: new Set(), drafts: [], outdated: new Set(), threads: [], width: 600, ...over,
+  });
+};
+
+test("diffRows: a header per file, a gap between files, the notice for a file without a patch, a row per diff line", () => {
+  const rows = rowsOf();
+  assert.deepEqual(rows.map((r) => [r.key, r.kind, r.height]), [
+    ["f:0", "file", 40], ["l:0:0", "hunk", 18], ["l:0:1", "line", 18], ["l:0:2", "line", 18], ["l:0:3", "line", 18],
+    ["g:1", "gap", 10], ["f:1", "file", 40], ["n:1", "notice", 30],
+    ["g:2", "gap", 10], ["f:2", "file", 40], ["l:2:0", "hunk", 18], ["l:2:1", "line", 18], ["l:2:2", "line", 18],
+  ]);
+  const line = rows.find((r) => r.key === "l:0:2");
+  assert.equal(line.file, 0);
+  assert.equal(line.index, 2);
+  assert.equal(line.line.text, "-b");
+  assert.equal(rows[0].open, true);
+  assert.equal(rows.find((r) => r.key === "n:1").noPatch, true);
+});
+
+test("diffRows: a collapsed file keeps only its header", () => {
+  const rows = rowsOf({ collapsed: new Set([0, 1]) });
+  assert.deepEqual(rows.map((r) => r.key), ["f:0", "g:1", "f:1", "g:2", "f:2", "l:2:0", "l:2:1", "l:2:2"]);
+  assert.equal(rows[0].open, false);
+});
+
+test("diffRows: posted threads, then drafts, under the line they are on", () => {
+  const threads = [
+    { id: "T1", path: "a.js", line: 2, side: "RIGHT", resolved: false, comments: [{ author: "u", body: "hi", createdAt: "" }] },
+    { id: "T2", path: "a.js", line: 2, side: "LEFT", resolved: false, comments: [{ author: "u", body: "old", createdAt: "" }] },
+  ];
+  const drafts = [{ id: "d1", path: "a.js", line: 2, side: "RIGHT", body: "mine" }];
+  const rows = rowsOf({ threads, drafts });
+  assert.deepEqual(rows.slice(0, 7).map((r) => r.key), ["f:0", "l:0:0", "l:0:1", "l:0:2", "t:T2", "l:0:3", "t:T1"]);
+  assert.equal(rows[7].key, "d:d1");
+  assert.equal(rows[7].kind, "draft");
+  assert.equal(rows[7].draft, drafts[0]);
+  assert.equal(rows[7].outdated, false);
+  assert.equal(rows[6].thread, threads[0]);
+});
+
+test("diffRows: outdated drafts and threads without a line go first in their file", () => {
+  const threads = [{ id: "T", path: "c.js", line: null, side: "RIGHT", resolved: false, comments: [] }];
+  const drafts = [{ id: "old", path: "c.js", line: 9, side: "RIGHT", body: "x" }];
+  const rows = rowsOf({ threads, drafts, outdated: new Set(["old"]) });
+  const at = rows.findIndex((r) => r.key === "f:2");
+  assert.deepEqual(rows.slice(at, at + 4).map((r) => r.key), ["f:2", "t:T", "d:old", "l:2:0"]);
+  assert.equal(rows[at + 2].outdated, true);
+  // 閉じたファイルには出さない
+  assert.equal(rowsOf({ threads, drafts, outdated: new Set(["old"]), collapsed: new Set([2]) }).some((r) => r.key === "d:old"), false);
+});
+
+test("diffRows: comment rows are tall enough for their text", () => {
+  const long = "a".repeat(200);
+  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: true, comments: [
+    { author: "u", body: long, createdAt: "" }, { author: "v", body: "ok", createdAt: "" },
+  ] }];
+  const drafts = [{ id: "d", path: "a.js", line: 1, side: "RIGHT", body: long }];
+  const rows = rowsOf({ threads, drafts, width: 624 });
+  // 本文の幅は 624 - 24 = 600px。200 文字 × 7px = 1400px は 3 行
+  const body = estimateTextHeight(long, 600);
+  assert.equal(body, 57);
+  // スレッド: 上下の余白 16 + 枠 2 + 印の行 18 + 間 8 + 各コメント（見出し 18 + 間 2 + 本文）+ コメントの間 8
+  assert.equal(rows.find((r) => r.key === "t:T").height, 16 + 2 + 18 + 8 + (18 + 2 + body) + 8 + (18 + 2 + 19));
+  // 書き溜め: 上下の余白 16 + 枠 2 + 見出し 18 + 間 4 + 本文
+  assert.equal(rows.find((r) => r.key === "d:d").height, 16 + 2 + 18 + 4 + body);
+});
+
+test("diffRows: keys are unique", () => {
+  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: false, comments: [] }];
+  const drafts = [{ id: "d", path: "c.js", line: 1, side: "RIGHT", body: "" }];
+  const keys = rowsOf({ threads, drafts }).map((r) => r.key);
+  assert.equal(new Set(keys).size, keys.length);
 });

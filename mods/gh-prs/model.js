@@ -650,12 +650,12 @@ export function draftKey(repo, number) {
   return `gh-prs.review.${repo}#${number}`;
 }
 
-// 今の diff に、下書きの行（同じ path・line・side、表示の上限内）がない下書きの id
+// 今の diff に、下書きの行（同じ path・line・side）がない下書きの id
 export function outdatedDrafts(drafts, files) {
   const positions = new Map();
   for (const f of files) {
     const set = new Set();
-    for (const l of limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES).lines) {
+    for (const l of numberedPatchLines(f.patch)) {
       const p = reviewPosition(l);
       if (p) set.add(`${p.side}:${p.line}`);
     }
@@ -798,6 +798,98 @@ export function openCard(sizes, collapsed, index, budget) {
     out.add(i);
   }
   return out;
+}
+
+// --- diff の仮想リスト ---
+// 見積もりは多めに取る（切れるより余白が出るほうがよい）。高さと幅の数は review.js / diff.js の描画と合わせる
+const TEXT_LINE = 19;
+const HALF_PX = 7;
+const FULL_PX = 13;
+// 番号（48px × 2）、記号（16px）、本文の右の余白（12px）
+const DIFF_GUTTER = 124;
+// 一番長い行の右に足す余白
+const DIFF_SLACK = 24;
+// コメントの行の左右の余白
+const COMMENT_PAD = 24;
+
+// 全角（2 文字分）に数える文字。CJK、ハングル、全角形、絵文字など
+function isWide(ch) {
+  const c = ch.codePointAt(0);
+  return (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3)
+    || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60)
+    || (c >= 0xffe0 && c <= 0xffe6) || c > 0xffff;
+}
+
+// 文字数で数えた幅（全角 2、タブ 4、ほかは 1）
+function columns(text) {
+  let n = 0;
+  for (const ch of text) n += ch === "\t" ? 4 : isWide(ch) ? 2 : 1;
+  return n;
+}
+
+// コメントの本文を width の幅で折り返したときの高さ（px）。段落ごとに、全角 13px・半角 7px で数える
+export function estimateTextHeight(text, width) {
+  const w = Math.max(width, 1);
+  let lines = 0;
+  for (const para of text.split("\n")) {
+    let px = 0;
+    for (const ch of para) px += isWide(ch) ? FULL_PX : HALF_PX;
+    lines += Math.max(1, Math.ceil(px / w));
+  }
+  return lines * TEXT_LINE;
+}
+
+// diff の中身の幅。一番長い行（全角 2・半角 1 の文字数 × 7px）に番号と記号の欄を足す。表示幅より狭くはしない
+export function contentWidth(patches, viewWidth) {
+  let longest = 0;
+  for (const lines of patches) for (const l of lines) longest = Math.max(longest, columns(l.text));
+  return longest === 0 ? viewWidth : Math.max(viewWidth, longest * HALF_PX + DIFF_GUTTER + DIFF_SLACK);
+}
+
+// 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、Resolved / outdated の印の行 18 と間 8、
+// 各コメントは見出し 18、間 2、本文。コメントの間は 8
+function threadHeight(th, width) {
+  const mark = th.resolved || th.line == null ? 18 + 8 : 0;
+  const comments = th.comments.reduce((sum, c) => sum + 18 + 2 + estimateTextHeight(c.body, width - COMMENT_PAD), 0);
+  return 16 + 2 + mark + comments + 8 * Math.max(0, th.comments.length - 1);
+}
+
+// 書き溜めの行の高さ。上下の余白 16、枠 2、見出し 18、間 4、本文
+function draftHeight(d, width) {
+  return 16 + 2 + 18 + 4 + estimateTextHeight(d.body, width - COMMENT_PAD);
+}
+
+// diff の仮想リストに並べる行。patches は files ごとの numberedPatchLines、collapsed は閉じたファイルの番号、
+// outdated は今の diff に行がない書き溜めの id、width はコメントの行の幅。
+// 行の下には送信済みのスレッド、書き溜めの順に出す。行がなくなったスレッドと outdated の書き溜めはファイルの先頭に出す
+export function diffRows({ files, patches, collapsed, drafts, outdated, threads, width }) {
+  const rows = [];
+  const thread = (th) => ({ key: `t:${th.id}`, kind: "thread", height: threadHeight(th, width), thread: th });
+  const draft = (d, old) => ({ key: `d:${d.id}`, kind: "draft", height: draftHeight(d, width), draft: d, outdated: old });
+  files.forEach((f, i) => {
+    if (i > 0) rows.push({ key: `g:${i}`, kind: "gap", height: 10 });
+    const open = !collapsed.has(i);
+    rows.push({ key: `f:${i}`, kind: "file", height: 40, file: i, open });
+    if (!open) return;
+    const fileThreads = threads.filter((th) => th.path === f.path);
+    const fileDrafts = drafts.filter((d) => d.path === f.path);
+    for (const th of fileThreads) if (th.line == null) rows.push(thread(th));
+    for (const d of fileDrafts) if (outdated.has(d.id)) rows.push(draft(d, true));
+    const lines = patches[i];
+    if (lines.length === 0) {
+      rows.push({ key: `n:${i}`, kind: "notice", height: 30, file: i, noPatch: f.patch === null });
+      return;
+    }
+    lines.forEach((l, li) => {
+      rows.push({ key: `l:${i}:${li}`, kind: l.kind === "hunk" ? "hunk" : "line", height: 18, file: i, index: li, line: l });
+      const p = reviewPosition(l);
+      if (!p) return;
+      const at = (x) => x.line === p.line && x.side === p.side;
+      for (const th of fileThreads) if (at(th)) rows.push(thread(th));
+      for (const d of fileDrafts) if (at(d) && !outdated.has(d.id)) rows.push(draft(d, false));
+    });
+  });
+  return rows;
 }
 
 // 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。

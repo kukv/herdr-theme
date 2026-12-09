@@ -103,6 +103,10 @@ export function tabCounts(lists, repo) {
 export function normalizeRepo(selected, options) {
   return selected !== null && options.includes(selected) ? selected : null;
 }
+export function splitRepo(repo) {
+  const i = repo.indexOf("/");
+  return { owner: repo.slice(0, i), name: repo.slice(i + 1) };
+}
 // --- end shared ---
 
 export const PR_TABS = [
@@ -143,4 +147,118 @@ export function parseSearchPage(data) {
       checks: CHECKS[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
     }));
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
+}
+
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable reviewDecision viewerCanMergeAsAdmin reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+
+const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
+const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
+const CONFLICTS = { MERGEABLE: "clean", CONFLICTING: "conflicting" };
+const RUN_FAILURES = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"];
+const STATUS_STATES = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" };
+
+function runState(n) {
+  if (n.status !== "COMPLETED") return "pending";
+  if (n.conclusion === "SUCCESS") return "success";
+  if (n.conclusion === "SKIPPED") return "skipped";
+  if (RUN_FAILURES.includes(n.conclusion)) return "failure";
+  return "neutral";
+}
+
+function parseCheck(n) {
+  if (n.__typename === "StatusContext") {
+    return { kind: "status", name: n.context, state: STATUS_STATES[n.state] ?? "neutral", url: n.targetUrl, jobId: null, runId: null };
+  }
+  return {
+    kind: "run",
+    name: n.name,
+    state: runState(n),
+    url: n.detailsUrl,
+    jobId: n.databaseId ?? null,
+    runId: n.checkSuite?.workflowRun?.databaseId ?? null,
+  };
+}
+
+function mergeReviewers(reviews, requests) {
+  const out = reviews.map((r) => ({ login: r.author?.login ?? "ghost", state: r.state }));
+  const seen = new Set(out.map((r) => r.login));
+  for (const q of requests) {
+    const rr = q.requestedReviewer;
+    const login = rr?.login ?? (rr?.name ? `team:${rr.name}` : null);
+    if (login && !seen.has(login)) {
+      seen.add(login);
+      out.push({ login, state: "PENDING" });
+    }
+  }
+  return out;
+}
+
+export function parsePrDetail(data, repo) {
+  const r = data.repository;
+  const pr = r.pullRequest;
+  const last = pr.commits?.nodes?.at(-1)?.commit;
+  const rollup = last?.statusCheckRollup;
+  return {
+    id: pr.id,
+    repo,
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    isDraft: pr.isDraft,
+    author: pr.author?.login ?? "ghost",
+    body: pr.body || "No description provided.",
+    headRefName: pr.headRefName,
+    baseRefName: pr.baseRefName,
+    isCrossRepository: pr.isCrossRepository === true,
+    headOwner: pr.headRepositoryOwner?.login ?? null,
+    status: {
+      checks: ROLLUP[rollup?.state] ?? "none",
+      review: REVIEW[pr.reviewDecision] ?? "none",
+      conflicts: CONFLICTS[pr.mergeable] ?? "unknown",
+    },
+    mergeMethods: [
+      r.squashMergeAllowed && "squash",
+      r.mergeCommitAllowed && "merge",
+      r.rebaseMergeAllowed && "rebase",
+    ].filter(Boolean),
+    canAdmin: pr.viewerCanMergeAsAdmin === true,
+    reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
+    labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
+    threads: (pr.reviewThreads?.nodes ?? []).map((t) => ({
+      id: t.id,
+      resolved: t.isResolved,
+      path: t.path,
+      line: t.line,
+      comments: (t.comments?.nodes ?? []).map((c) => ({
+        author: c.author?.login ?? "ghost",
+        body: c.body,
+        createdAt: c.createdAt,
+      })),
+    })),
+    comments: (pr.comments?.nodes ?? []).map((c) => ({
+      author: c.author?.login ?? "ghost",
+      body: c.body,
+      createdAt: c.createdAt,
+      url: c.url,
+    })),
+    commits: (pr.commits?.nodes ?? []).map(({ commit: c }) => ({
+      oid: c.oid,
+      short: c.oid.slice(0, 7),
+      headline: c.messageHeadline,
+      author: c.author?.user?.login ?? c.author?.name ?? "ghost",
+      committedAt: c.committedDate,
+    })),
+    checks: (rollup?.contexts?.nodes ?? []).filter((n) => n).map(parseCheck),
+  };
+}
+
+export function failedRunIds(checks) {
+  const ids = checks
+    .filter((c) => c.kind === "run" && c.state === "failure" && c.runId != null)
+    .map((c) => c.runId);
+  return [...new Set(ids)];
+}
+
+export function tailLines(text, n) {
+  return text.replace(/\n+$/, "").split("\n").slice(-n).join("\n");
 }

@@ -21,6 +21,11 @@ import {
   filterByRepo,
   tabCounts,
   normalizeRepo,
+  splitRepo,
+  PR_DETAIL_QUERY,
+  parsePrDetail,
+  failedRunIds,
+  tailLines,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -212,4 +217,168 @@ test("normalizeRepo", () => {
   assert.equal(normalizeRepo("gone/repo", ["a/b"]), null);
   assert.equal(normalizeRepo("a/b", ["a/b"]), "a/b");
   assert.equal(normalizeRepo(null, ["a/b"]), null);
+});
+
+const dx = JSON.parse(readFileSync(new URL("./fixtures/pr-detail.json", import.meta.url), "utf8"));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const detail = (mut) => {
+  const d = clone(dx);
+  if (mut) mut(d.repository, d.repository.pullRequest);
+  return parsePrDetail(d, "example-org/widgets");
+};
+const setNodes = (nodes) => (r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = nodes);
+
+test("splitRepo", () => assert.deepEqual(splitRepo("example-org/widgets"), { owner: "example-org", name: "widgets" }));
+
+test("PR_DETAIL_QUERY has required fields", () => {
+  for (const s of ["viewerCanMergeAsAdmin", "isCrossRepository", "headRepositoryOwner", "reviewThreads", "statusCheckRollup", "$number:Int!"])
+    assert.ok(PR_DETAIL_QUERY.includes(s), s);
+});
+
+test("parsePrDetail basics", () => {
+  const d = detail();
+  assert.equal(d.id, "PR_example1");
+  assert.equal(d.repo, "example-org/widgets");
+  assert.equal(d.number, 42);
+  assert.equal(d.author, "octo-user");
+  assert.equal(d.canAdmin, true);
+  assert.equal(d.isCrossRepository, true);
+  assert.equal(d.headOwner, "fork-user");
+  assert.deepEqual(d.labels, [{ name: "enhancement", color: "a2eeef" }]);
+  assert.deepEqual(d.status, { checks: "failing", review: "changes_requested", conflicts: "clean" });
+  assert.equal(d.body, "Adds a cache.");
+});
+
+test("parsePrDetail headOwner null and not cross-repo", () => {
+  const d = detail((r, pr) => {
+    pr.isCrossRepository = false;
+    pr.headRepositoryOwner = null;
+  });
+  assert.equal(d.isCrossRepository, false);
+  assert.equal(d.headOwner, null);
+});
+
+test("mergeMethods order", () => {
+  assert.deepEqual(detail().mergeMethods, ["squash", "merge", "rebase"]);
+  assert.deepEqual(
+    detail((r) => {
+      r.squashMergeAllowed = false;
+      r.mergeCommitAllowed = false;
+    }).mergeMethods,
+    ["rebase"],
+  );
+});
+
+test("status mappings", () => {
+  assert.equal(detail((r, pr) => (pr.mergeable = "CONFLICTING")).status.conflicts, "conflicting");
+  assert.equal(detail((r, pr) => (pr.mergeable = "UNKNOWN")).status.conflicts, "unknown");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = null)).status.review, "none");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = "APPROVED")).status.review, "approved");
+  assert.equal(detail((r, pr) => (pr.reviewDecision = "REVIEW_REQUIRED")).status.review, "review_required");
+  const roll = (state) => (r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup.state = state);
+  assert.equal(detail(roll("SUCCESS")).status.checks, "passing");
+  assert.equal(detail(roll("ERROR")).status.checks, "failing");
+  assert.equal(detail(roll("EXPECTED")).status.checks, "pending");
+  assert.equal(detail((r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup = null)).status.checks, "none");
+});
+
+test("body and author fallbacks", () => {
+  const d = detail((r, pr) => {
+    pr.body = "";
+    pr.author = null;
+  });
+  assert.equal(d.body, "No description provided.");
+  assert.equal(d.author, "ghost");
+});
+
+test("reviewers merge", () => {
+  assert.deepEqual(detail().reviewers, [
+    { login: "reviewer-a", state: "CHANGES_REQUESTED" },
+    { login: "reviewer-c", state: "APPROVED" },
+    { login: "ghost", state: "COMMENTED" },
+    { login: "reviewer-b", state: "PENDING" },
+    { login: "team:core-team", state: "PENDING" },
+  ]);
+});
+
+test("checks mapping", () => {
+  const c = detail().checks;
+  assert.deepEqual(c[0], { kind: "run", name: "build", state: "failure", url: "https://github.com/example-org/widgets/actions/runs/900/job/1001", jobId: 1001, runId: 900 });
+  assert.equal(c[1].state, "failure");
+  assert.equal(c[2].state, "success");
+  assert.equal(c[3].state, "pending");
+  assert.deepEqual(c[4], { kind: "status", name: "ci/legacy", state: "failure", url: "https://ci.example.com/legacy/1", jobId: null, runId: null });
+});
+
+test("check conclusion mapping", () => {
+  const conc = (conclusion) =>
+    detail(setNodes([{ __typename: "CheckRun", name: "x", status: "COMPLETED", conclusion, detailsUrl: "u", databaseId: null, checkSuite: null }])).checks[0];
+  assert.equal(conc("NEUTRAL").state, "neutral");
+  assert.equal(conc("SKIPPED").state, "skipped");
+  for (const k of ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"]) assert.equal(conc(k).state, "failure");
+  assert.equal(conc("STALE").state, "neutral");
+  assert.equal(conc("SUCCESS").jobId, null);
+  assert.equal(conc("SUCCESS").runId, null);
+});
+
+test("StatusContext state mapping", () => {
+  const st = (state) => detail(setNodes([{ __typename: "StatusContext", context: "c", state, targetUrl: "u" }])).checks[0].state;
+  assert.equal(st("SUCCESS"), "success");
+  assert.equal(st("FAILURE"), "failure");
+  assert.equal(st("PENDING"), "pending");
+  assert.equal(st("EXPECTED"), "pending");
+});
+
+test("no rollup gives no checks", () => {
+  assert.deepEqual(detail((r, pr) => (pr.commits.nodes[0].commit.statusCheckRollup = null)).checks, []);
+});
+
+test("commits", () => {
+  const d = detail((r, pr) => {
+    pr.commits.nodes.push({ commit: { oid: "abcdef1234567", messageHeadline: "Second", committedDate: "2026-01-05T00:00:00Z", author: { name: "No Login", user: null }, statusCheckRollup: null } });
+    pr.commits.nodes.push({ commit: { oid: "fedcba9876543", messageHeadline: "Third", committedDate: "2026-01-06T00:00:00Z", author: null, statusCheckRollup: null } });
+  });
+  assert.deepEqual(d.commits[0], { oid: "0123456789abcdef0123456789abcdef01234567", short: "0123456", headline: "Add cache", author: "octo-user", committedAt: "2026-01-01T00:00:00Z" });
+  assert.equal(d.commits[1].author, "No Login");
+  assert.equal(d.commits[2].author, "ghost");
+  assert.deepEqual(d.checks, []);
+});
+
+test("threads and comments", () => {
+  const d = detail();
+  assert.deepEqual(d.threads[0], {
+    id: "RT_1",
+    resolved: false,
+    path: "src/cache.js",
+    line: 10,
+    comments: [
+      { author: "reviewer-a", body: "Why not a Map?", createdAt: "2026-01-02T00:00:00Z" },
+      { author: "ghost", body: "Reply from deleted user", createdAt: "2026-01-02T01:00:00Z" },
+    ],
+  });
+  assert.equal(d.threads[1].resolved, true);
+  assert.equal(d.threads[1].line, null);
+  assert.deepEqual(d.comments, [
+    { author: "reviewer-c", body: "Looks good overall.", createdAt: "2026-01-04T00:00:00Z", url: "https://github.com/example-org/widgets/pull/42#issuecomment-1" },
+  ]);
+});
+
+test("failedRunIds", () => {
+  assert.deepEqual(failedRunIds(detail().checks), [900]);
+  assert.deepEqual(
+    failedRunIds([
+      { kind: "status", state: "failure", runId: null },
+      { kind: "run", state: "success", runId: 5 },
+      { kind: "run", state: "failure", runId: null },
+      { kind: "run", state: "failure", runId: 7 },
+      { kind: "run", state: "failure", runId: 3 },
+      { kind: "run", state: "failure", runId: 7 },
+    ]),
+    [7, 3],
+  );
+});
+
+test("tailLines", () => {
+  assert.equal(tailLines("a\nb\nc\n", 2), "b\nc");
+  assert.equal(tailLines("a\nb", 5), "a\nb");
 });

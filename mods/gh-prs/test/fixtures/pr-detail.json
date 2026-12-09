@@ -1,0 +1,96 @@
+{
+  "repository": {
+    "squashMergeAllowed": true,
+    "mergeCommitAllowed": true,
+    "rebaseMergeAllowed": true,
+    "pullRequest": {
+      "id": "PR_example1",
+      "number": 42,
+      "title": "Add widget cache",
+      "url": "https://github.com/example-org/widgets/pull/42",
+      "state": "OPEN",
+      "isDraft": false,
+      "body": "Adds a cache.",
+      "author": { "login": "octo-user" },
+      "headRefName": "feature/cache",
+      "baseRefName": "main",
+      "isCrossRepository": true,
+      "headRepositoryOwner": { "login": "fork-user" },
+      "headRepository": { "nameWithOwner": "fork-user/widgets" },
+      "mergeable": "MERGEABLE",
+      "reviewDecision": "CHANGES_REQUESTED",
+      "viewerCanMergeAsAdmin": true,
+      "reviewRequests": {
+        "nodes": [
+          { "requestedReviewer": { "login": "reviewer-a" } },
+          { "requestedReviewer": { "login": "reviewer-b" } },
+          { "requestedReviewer": { "name": "core-team" } }
+        ]
+      },
+      "latestReviews": {
+        "nodes": [
+          { "author": { "login": "reviewer-a" }, "state": "CHANGES_REQUESTED" },
+          { "author": { "login": "reviewer-c" }, "state": "APPROVED" },
+          { "author": null, "state": "COMMENTED" }
+        ]
+      },
+      "labels": { "nodes": [{ "name": "enhancement", "color": "a2eeef" }] },
+      "reviewThreads": {
+        "nodes": [
+          {
+            "id": "RT_1",
+            "isResolved": false,
+            "path": "src/cache.js",
+            "line": 10,
+            "comments": {
+              "nodes": [
+                { "author": { "login": "reviewer-a" }, "body": "Why not a Map?", "createdAt": "2026-01-02T00:00:00Z" },
+                { "author": null, "body": "Reply from deleted user", "createdAt": "2026-01-02T01:00:00Z" }
+              ]
+            }
+          },
+          {
+            "id": "RT_2",
+            "isResolved": true,
+            "path": "README.md",
+            "line": null,
+            "comments": {
+              "nodes": [
+                { "author": { "login": "octo-user" }, "body": "Fixed.", "createdAt": "2026-01-03T00:00:00Z" }
+              ]
+            }
+          }
+        ]
+      },
+      "comments": {
+        "nodes": [
+          { "author": { "login": "reviewer-c" }, "body": "Looks good overall.", "createdAt": "2026-01-04T00:00:00Z", "url": "https://github.com/example-org/widgets/pull/42#issuecomment-1" }
+        ]
+      },
+      "commits": {
+        "nodes": [
+          {
+            "commit": {
+              "oid": "0123456789abcdef0123456789abcdef01234567",
+              "messageHeadline": "Add cache",
+              "committedDate": "2026-01-01T00:00:00Z",
+              "author": { "name": "Octo User", "user": { "login": "octo-user" } },
+              "statusCheckRollup": {
+                "state": "FAILURE",
+                "contexts": {
+                  "nodes": [
+                    { "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://github.com/example-org/widgets/actions/runs/900/job/1001", "databaseId": 1001, "checkSuite": { "workflowRun": { "databaseId": 900 } } },
+                    { "__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "TIMED_OUT", "detailsUrl": "https://github.com/example-org/widgets/actions/runs/900/job/1002", "databaseId": 1002, "checkSuite": { "workflowRun": { "databaseId": 900 } } },
+                    { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/example-org/widgets/actions/runs/901/job/1003", "databaseId": 1003, "checkSuite": { "workflowRun": { "databaseId": 901 } } },
+                    { "__typename": "CheckRun", "name": "deploy", "status": "IN_PROGRESS", "conclusion": null, "detailsUrl": "https://github.com/example-org/widgets/actions/runs/902/job/1004", "databaseId": 1004, "checkSuite": { "workflowRun": { "databaseId": 902 } } },
+                    { "__typename": "StatusContext", "context": "ci/legacy", "state": "ERROR", "targetUrl": "https://ci.example.com/legacy/1" }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

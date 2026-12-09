@@ -4,9 +4,10 @@ import { exec, settings, setShared, shared, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, scrollToCard, treeToggle } from "./tree.js";
 import { OPEN_BUDGET } from "./commit.js";
+import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
 import { button } from "./ui.js";
 import {
-  MAX_FILE_LINES, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, limitPatch, newDraftId,
+  MAX_FILE_LINES, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
   reviewEvents, reviewPosition, savedDrafts, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
@@ -229,21 +230,16 @@ function fileCard(view, f, i) {
   const t = theme();
   const r = view.review;
   const open = !r.collapsed.has(i);
-  const name = f.previous ? `${f.previous} → ${f.path}` : f.path;
   const stale = r.drafts.filter((d) => d.path === f.path && r.outdated.has(d.id));
   return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(h_flex().id(`gh-prs-review-file-${i}`).h(36).px(12).gap(8).items_center().bg(t.raised).cursor_pointer()
-      .when(open, (el) => el.border_b_1().border_color(t.border))
-      .on_click((_e, cx) => {
+    .child(fileCardHeader({
+      id: `gh-prs-review-file-${i}`, file: f, open,
+      onToggle: (cx) => {
         if (open) r.collapsed.add(i);
         else r.collapsed.delete(i);
         cx.notify();
-      })
-      .child(svg(`mods/gh-prs/${open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().font_family(String(settings().font_family)).text_size(12).child(name))
-      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(f.status))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${f.additions}`))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${f.deletions}`)))
+      },
+    }))
     .when(open, (el) => el
       .children(stale.map((d) => draftItem(view, d, true)))
       .child(f.patch === null
@@ -298,6 +294,8 @@ function askConfirm(r, cx) {
 function submitReview(view, active, cx) {
   const r = view.review;
   const body = view.bodyBox.value();
+  // 成功したら消す書き溜め: 送った分と、送らなかった outdated の分。送信中に足された分は残す
+  const done = new Set([...active.map((d) => d.id), ...r.outdated]);
   r.busy = true;
   r.confirm = false;
   r.error = "";
@@ -315,9 +313,8 @@ function submitReview(view, active, cx) {
     }
     r.busy = false;
     if (res.state === "ok") {
-      setShared(draftKey(r.repo, r.number), null);
-      useDrafts(r, savedDrafts(null));
-      r.compose = null;
+      saveDrafts(view, (comments) => dropDrafts(comments, done));
+      if (r.compose !== null && done.has(r.compose.id)) closeCompose(view, cx);
       view.bodyBox.set_value("");
       r.submitted = true;
     } else {
@@ -362,22 +359,12 @@ export function renderReviewTab(view, _cx) {
   const t = theme();
   const r = view.review;
   const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
-  if (!r || r.phase === "loading") {
-    return root.child(h_flex().px(16).py(24).gap(6).text_size(12).text_color(t.muted)
-      .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
-      .child("Loading pull request…"));
-  }
+  if (!r || r.phase === "loading") return root.child(loadingView("Loading pull request…"));
   if (r.phase !== "ready") {
-    const text = {
-      "not-found": "gh was not found.",
-      "not-logged-in": "gh is not logged in. Run gh auth login in a terminal.",
-    }[r.phase] ?? (r.message || "Unknown error");
-    return root.child(v_flex().px(16).py(24).gap(8).text_size(12).text_color(t.muted)
-      .child(div().text_color(t.foreground).child("Could not load the pull request."))
-      .child(div().child(text))
-      .child(h_flex().child(h_flex().id("gh-prs-review-retry").h(28).px(12).rounded(7).items_center()
-        .border_1().border_color(t.input).text_color(t.foreground).cursor_pointer()
-        .on_click((_e, cx) => loadReview(view, cx)).child("Retry"))));
+    return root.child(loadErrorView({
+      title: "Could not load the pull request.", phase: r.phase, message: r.message,
+      retryId: "gh-prs-review-retry", onRetry: (cx) => loadReview(view, cx),
+    }));
   }
   return root
     .child(header(view))

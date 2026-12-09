@@ -83,6 +83,7 @@ import {
   dropDraft,
   nextSavedDrafts,
   newDraftId,
+  dropDrafts,
   collapsedFiles,
   fileTree,
   visibleTreeRows,
@@ -1213,4 +1214,9 @@ test("nextSavedDrafts keeps the saved head while older comments remain", () => {
 test("newDraftId uses the time and a random part", () => {
   assert.equal(newDraftId(1000, 0.5), "rs-i");
   assert.notEqual(newDraftId(1000, 0.25), newDraftId(1000, 0.5));
+});
+test("dropDrafts removes only the given ids", () => {
+  const cs = [{ id: "sent" }, { id: "old" }, { id: "new" }];
+  assert.deepEqual(dropDrafts(cs, new Set(["sent", "old"])), [{ id: "new" }]);
+  assert.deepEqual(dropDrafts(cs, new Set()), cs);
 });

@@ -667,6 +667,12 @@ export function dropDraft(comments, id) {
   return comments.filter((c) => c.id !== id);
 }
 
+// ids の書き溜めを消す。送信の成功後に、送った分と outdated の分だけを消すのに使う
+// （送信中に足された書き溜めやほかのタブの書き溜めは残す）
+export function dropDrafts(comments, ids) {
+  return comments.filter((c) => !ids.has(c.id));
+}
+
 // 次に shared に書く値。空なら null（キーを消す）。
 // 前の書き溜めが残っている間は保存時の headRefOid を保ち、push の知らせが消えないようにする
 export function nextSavedDrafts(stored, comments, headRefOid) {

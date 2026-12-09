@@ -3,6 +3,7 @@ import { ScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
 import { renderPatch } from "./diff.js";
 import { renderTree, scrollToCard, treeToggle } from "./tree.js";
+import { fileCardHeader, loadErrorView, loadingView } from "./card.js";
 import { MAX_FILE_LINES, collapsedFiles, commitArgs, limitPatch, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
@@ -76,20 +77,15 @@ function fileCard(view, f, i) {
   const t = theme();
   const c = view.commit;
   const open = !c.collapsed.has(i);
-  const name = f.previous ? `${f.previous} → ${f.path}` : f.path;
   return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(h_flex().id(`gh-prs-file-${i}`).h(36).px(12).gap(8).items_center().bg(t.raised).cursor_pointer()
-      .when(open, (el) => el.border_b_1().border_color(t.border))
-      .on_click((_e, cx) => {
+    .child(fileCardHeader({
+      id: `gh-prs-file-${i}`, file: f, open,
+      onToggle: (cx) => {
         if (open) c.collapsed.add(i);
         else c.collapsed.delete(i);
         cx.notify();
-      })
-      .child(svg(`mods/gh-prs/${open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().font_family(String(settings().font_family)).text_size(12).child(name))
-      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(f.status))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${f.additions}`))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${f.deletions}`)))
+      },
+    }))
     .when(open, (el) => el.child(renderPatch({
       id: `gh-prs-patch-${i}`,
       ...limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES),
@@ -108,22 +104,12 @@ export function renderCommitTab(view, _cx) {
   const t = theme();
   const c = view.commit;
   const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
-  if (!c || c.phase === "loading") {
-    return root.child(h_flex().px(16).py(24).gap(6).text_size(12).text_color(t.muted)
-      .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
-      .child("Loading commit…"));
-  }
+  if (!c || c.phase === "loading") return root.child(loadingView("Loading commit…"));
   if (c.phase !== "ready") {
-    const text = {
-      "not-found": "gh was not found.",
-      "not-logged-in": "gh is not logged in. Run gh auth login in a terminal.",
-    }[c.phase] ?? (c.message || "Unknown error");
-    return root.child(v_flex().px(16).py(24).gap(8).text_size(12).text_color(t.muted)
-      .child(div().text_color(t.foreground).child("Could not load the commit."))
-      .child(div().child(text))
-      .child(h_flex().child(h_flex().id("gh-prs-commit-retry").h(28).px(12).rounded(7).items_center()
-        .border_1().border_color(t.input).text_color(t.foreground).cursor_pointer()
-        .on_click((_e, cx) => loadCommit(view, cx)).child("Retry"))));
+    return root.child(loadErrorView({
+      title: "Could not load the commit.", phase: c.phase, message: c.message,
+      retryId: "gh-prs-commit-retry", onRetry: (cx) => loadCommit(view, cx),
+    }));
   }
   return root
     .child(header(view))

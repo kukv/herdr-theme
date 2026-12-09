@@ -1,4 +1,5 @@
 import { View } from "gpui-kit";
+import { TextareaState } from "gpui-base";
 import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
 import {
@@ -7,6 +8,7 @@ import {
 } from "./model.js";
 import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
+import { closeDetail, openDetail, renderDetail } from "./detail.js";
 
 const COUNT_INTERVAL = 300000;
 const LIST_INTERVAL = 300000;
@@ -15,7 +17,7 @@ export default class GhPrs extends View {
   init(_props, cx) {
     this.state = {
       phase: "loading", tab: PR_TABS[0].key, repo: null, lists: null,
-      message: "", searched: [], detail: null,
+      message: "", searched: [], detail: null, detailTab: "overview",
     };
     this.loading = false;
     this.menuOpen = false;
@@ -28,6 +30,9 @@ export default class GhPrs extends View {
       cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
       return;
     }
+    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 2 });
+    this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
+    this.replies = new Map();
     this.refresh(cx);
     cx.timer.every(LIST_INTERVAL, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
@@ -89,9 +94,8 @@ export default class GhPrs extends View {
   }
 
   openDetail(repo, number, cx) {
-    this.state.detail = { repo, number };
     this.menuOpen = false;
-    cx.notify();
+    openDetail(this, repo, number, cx);
   }
 
   handleCommand(s, cx) {
@@ -101,14 +105,15 @@ export default class GhPrs extends View {
     else if (c.kind === "tab") {
       if (PR_TABS.some((t) => t.key === c.name)) {
         this.state.tab = c.name;
-        this.state.detail = null;
+        closeDetail(this);
       }
     } else if (c.kind === "open") this.openDetail(c.repo, c.number, cx);
-    else if (c.kind === "back") this.state.detail = null;
+    else if (c.kind === "back") closeDetail(this);
   }
 
   render(cx) {
     if (props()?.view === "button") return renderButton(this, cx);
+    if (this.state.detail !== null) return renderDetail(this, cx);
     return renderList(this, cx);
   }
 }

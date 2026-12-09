@@ -146,26 +146,13 @@ function repoMenu(view) {
     .children(options.map((o) => menuItem(view, o, o)));
 }
 
-function detailPlaceholder(view) {
-  const t = theme();
-  const d = view.state.detail;
-  return v_flex().flex_1()
-    .child(h_flex().flex_none().h(38).px(10).gap(8).items_center().border_b_1().border_color(t.border)
-      .child(h_flex().id("gh-prs-back").h(26).px(8).rounded(6).items_center().cursor_pointer()
-        .text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { view.state.detail = null; cx.notify(); })
-        .child("←"))
-      .child(div().text_size(12).text_color(t.muted).child(`${d.repo}#${d.number}`)));
-}
-
-// パネル: ヘッダ、タブ、一覧 (フィルターを開いているときは候補の一覧、または詳細)
+// パネル: ヘッダ、タブ、一覧 (フィルターを開いているときは候補の一覧)
 export function renderList(view, cx) {
   const t = theme();
   const s = view.state;
-  const showMenu = view.menuOpen && s.detail === null && s.phase === "ready" && s.lists !== null;
+  const showMenu = view.menuOpen && s.phase === "ready" && s.lists !== null;
   return v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
     .child(header(view, cx))
-    .when(s.detail !== null, (el) => el.child(detailPlaceholder(view)))
-    .when(s.detail === null && showMenu, (el) => el.child(repoMenu(view)))
-    .when(s.detail === null && !showMenu, (el) => el.child(tabBar(view)).child(body(view)));
+    .when(showMenu, (el) => el.child(repoMenu(view)))
+    .when(!showMenu, (el) => el.child(tabBar(view)).child(body(view)));
 }

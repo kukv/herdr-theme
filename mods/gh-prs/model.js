@@ -304,3 +304,69 @@ export function rerunFailedArgs({ repo, runId }) {
 export function jobLogArgs({ repo, jobId }) {
   return ["api", `repos/${repo}/actions/jobs/${jobId}/logs`];
 }
+
+// --- Open in worktree (PR only) ---
+export function parseRemote(url) {
+  const m =
+    /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url) ||
+    /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url) ||
+    /^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+export function parseRemotes(stdout) {
+  const out = [];
+  for (const line of stdout.split("\n")) {
+    const m = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line.trim());
+    if (!m) continue;
+    const repo = parseRemote(m[2]);
+    if (repo) out.push({ name: m[1], repo });
+  }
+  return out;
+}
+
+export function parseWorktreeList(stdout) {
+  const out = [];
+  for (const block of stdout.split(/\n\s*\n/)) {
+    let path = null;
+    let branch = null;
+    for (const line of block.split("\n")) {
+      if (line.startsWith("worktree ")) path = line.slice(9);
+      else if (line.startsWith("branch ")) branch = line.slice(7).replace(/^refs\/heads\//, "");
+    }
+    if (path !== null) out.push({ path, branch });
+  }
+  return out;
+}
+
+export function forkBranchName(number) {
+  return "pr-" + number;
+}
+
+export function fetchArgs(remote, number, branch) {
+  return ["fetch", remote, `pull/${number}/head:${branch}`];
+}
+
+function underPath(p, root) {
+  return p === root || p.startsWith(root + "/");
+}
+
+export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones, spaces }) {
+  const local = isCrossRepository ? forkBranchName(number) : branch;
+  const clone = clones.find((c) => c.remotes.some((r) => r.repo === prRepo));
+  if (!clone) return { kind: "missing" };
+  const wt = clone.worktrees.find((w) => w.branch === local);
+  if (wt) {
+    const space = spaces.find((s) => [s.folder, ...s.cwds].some((p) => underPath(p, wt.path)));
+    if (space) return { kind: "goto", spaceId: space.id };
+    return { kind: "dialog", space: clone.spaceId, folder: clone.folder, branch: local, fetch: null };
+  }
+  const remote = clone.remotes.find((r) => r.repo === prRepo);
+  return {
+    kind: "dialog",
+    space: clone.spaceId,
+    folder: clone.folder,
+    branch: local,
+    fetch: ["-C", clone.folder, ...fetchArgs(remote.name, number, local)],
+  };
+}

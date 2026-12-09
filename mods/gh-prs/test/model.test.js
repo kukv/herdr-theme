@@ -450,3 +450,125 @@ test("quote", () => {
   assert.equal(quote("a\nb"), "> a\n> b\n\n");
   assert.equal(quote("a\n"), "> a\n\n");
 });
+
+import {
+  parseRemote,
+  parseRemotes,
+  parseWorktreeList,
+  fetchArgs,
+  forkBranchName,
+  worktreePlan,
+} from "../model.js";
+
+test("parseRemote", () => {
+  assert.equal(parseRemote("https://github.com/example-org/widgets"), "example-org/widgets");
+  assert.equal(parseRemote("https://github.com/example-org/widgets.git"), "example-org/widgets");
+  assert.equal(parseRemote("https://github.com/example-org/widgets/"), "example-org/widgets");
+  assert.equal(parseRemote("git@github.com:example-org/widgets.git"), "example-org/widgets");
+  assert.equal(parseRemote("ssh://git@github.com/Example-Org/Widgets.git"), "Example-Org/Widgets");
+  assert.equal(parseRemote("ssh://git@github.com/example-org/widgets"), "example-org/widgets");
+  assert.equal(parseRemote("https://gitlab.com/example-org/widgets.git"), null);
+  assert.equal(parseRemote("git@gitlab.com:example-org/widgets.git"), null);
+  assert.equal(parseRemote("not a url"), null);
+  assert.equal(parseRemote("https://github.com/only-owner"), null);
+});
+
+test("parseRemotes uses fetch lines only and skips unparseable", () => {
+  const out = [
+    "origin\tgit@github.com:example-org/widgets.git (fetch)",
+    "origin\tgit@github.com:example-org/widgets.git (push)",
+    "gl\thttps://gitlab.com/example-org/widgets.git (fetch)",
+    "octo\thttps://github.com/octo-user/widgets (fetch)",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseRemotes(out), [
+    { name: "origin", repo: "example-org/widgets" },
+    { name: "octo", repo: "octo-user/widgets" },
+  ]);
+});
+
+test("parseWorktreeList", () => {
+  const out = [
+    "worktree /work/widgets",
+    "HEAD aaaa",
+    "branch refs/heads/main",
+    "",
+    "worktree /work/widgets-feature",
+    "HEAD bbbb",
+    "branch refs/heads/feature/x",
+    "",
+    "worktree /work/widgets-detached",
+    "HEAD cccc",
+    "detached",
+    "",
+    "worktree /work/widgets-bare",
+    "bare",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseWorktreeList(out), [
+    { path: "/work/widgets", branch: "main" },
+    { path: "/work/widgets-feature", branch: "feature/x" },
+    { path: "/work/widgets-detached", branch: null },
+    { path: "/work/widgets-bare", branch: null },
+  ]);
+});
+
+test("fetchArgs / forkBranchName", () => {
+  assert.deepEqual(fetchArgs("origin", 12, "feature-x"), ["fetch", "origin", "pull/12/head:feature-x"]);
+  assert.ok(!fetchArgs("origin", 12, "feature-x")[2].startsWith("+"));
+  assert.equal(forkBranchName(12), "pr-12");
+});
+
+const repoClone = {
+  spaceId: "sp-main",
+  folder: "/work/widgets",
+  remotes: [{ name: "upstream", repo: "example-org/widgets" }],
+  worktrees: [{ path: "/work/widgets", branch: "main" }],
+};
+const planBase = {
+  prRepo: "example-org/widgets",
+  number: 12,
+  branch: "feature-x",
+  isCrossRepository: false,
+  headOwner: "example-org",
+  clones: [repoClone],
+  spaces: [{ id: "sp-main", folder: "/work/widgets", cwds: ["/work/widgets"] }],
+};
+
+test("worktreePlan: goto when a space is under the worktree path", () => {
+  const input = {
+    ...planBase,
+    clones: [{ ...repoClone, worktrees: [...repoClone.worktrees, { path: "/work/widgets-fx", branch: "feature-x" }] }],
+    spaces: [...planBase.spaces, { id: "sp-fx", folder: "/elsewhere", cwds: ["/work/widgets-fx/src"] }],
+  };
+  assert.deepEqual(worktreePlan(input), { kind: "goto", spaceId: "sp-fx" });
+});
+
+test("worktreePlan: dialog without fetch when worktree exists but no space", () => {
+  const input = {
+    ...planBase,
+    clones: [{ ...repoClone, worktrees: [...repoClone.worktrees, { path: "/work/widgets-fx", branch: "feature-x" }] }],
+  };
+  assert.deepEqual(worktreePlan(input), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x", fetch: null,
+  });
+});
+
+test("worktreePlan: dialog with fetch when no worktree", () => {
+  assert.deepEqual(worktreePlan(planBase), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:feature-x"],
+  });
+});
+
+test("worktreePlan: missing when no clone has the repo", () => {
+  assert.deepEqual(worktreePlan({ ...planBase, prRepo: "example-org/other" }), { kind: "missing" });
+});
+
+test("worktreePlan: fork PR on main does not goto main checkout", () => {
+  const input = { ...planBase, branch: "main", isCrossRepository: true, headOwner: "octo-user" };
+  assert.deepEqual(worktreePlan(input), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "pr-12",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:pr-12"],
+  });
+});

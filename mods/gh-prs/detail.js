@@ -4,7 +4,7 @@ import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
   PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
   groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, opSettled, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
-  rerunFailedArgs, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  rerunFailedArgs, reviewTabProps, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button, countTag, panelHeader } from "./ui.js";
@@ -301,8 +301,9 @@ function topBar(view) {
         .child(svg("mods/gh-prs/external.svg").size(13)))));
 }
 
-function titleBlock(pr) {
+function titleBlock(view, pr) {
   const t = theme();
+  const d = view.state.detail;
   const mono = String(settings().font_family);
   const [label, color] = {
     MERGED: ["Merged", t.ansi5],
@@ -321,7 +322,18 @@ function titleBlock(pr) {
       .child(`${pr.author} wants to merge ${pr.commitCount} commit${pr.commitCount === 1 ? "" : "s"} into`)
       .child(div().font_family(mono).text_color(t.foreground).child(pr.baseRefName))
       .child("from")
-      .child(div().font_family(mono).text_color(t.foreground).child(pr.headRefName)));
+      .child(div().font_family(mono).text_color(t.foreground).child(pr.headRefName)))
+    .child(h_flex().gap(8)
+      .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
+        .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
+      { h: 28, px: 10, kind: "primary", disabled: d.busy !== null, onClick: act(view, (_e, cx) => openWorktree(view, cx)) }))
+      .when(pr.state === "OPEN", (el) => el.child(button("gh-prs-review", "Review",
+        {
+          h: 28, px: 10,
+          onClick: act(view, () => run("tab.new", {
+            name: `#${pr.number} review`, mod: "gh-prs", props: reviewTabProps(d.repo, pr.number),
+          })),
+        }))));
 }
 
 // タブの件数: Commits はコミット数、Checks は passed/total（失敗があれば赤）
@@ -564,15 +576,7 @@ function footer(view) {
   return v_flex().flex_none()
     .when(d.opError !== "", (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.ansi1)
       .border_t_1().border_color(t.border).child(d.opError)))
-    .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)))
-    .child(h_flex().gap(8).p(10)
-      .when(view.state.detailTab !== "overview", (el) => el.border_t_1().border_color(t.border))
-      .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
-        .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
-      {
-        grow: true, h: 32, kind: "primary", disabled: d.busy !== null,
-        onClick: act(view, (_e, cx) => openWorktree(view, cx)),
-      })));
+    .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)));
 }
 
 // PR の詳細: 戻る、タイトル、タブ、中身、下部の操作
@@ -584,7 +588,7 @@ export function renderDetail(view, cx) {
     .child(topBar(view));
   if (!d.pr) return root.child(stateMessage(view));
   return root
-    .child(titleBlock(d.pr))
+    .child(titleBlock(view, d.pr))
     .child(tabs(view))
     .child(v_flex().id("gh-prs-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14)
       .when(view.state.detailTab === "overview", (el) => el.child(renderOverview(view, cx)))

@@ -65,6 +65,7 @@ import {
   parseCommitFiles,
   patchLines,
   commitTabProps,
+  reviewTabProps,
   limitPatch,
   collapsedFiles,
 } from "../model.js";
@@ -1063,3 +1064,6 @@ test("opSettled", () => {
   assert.equal(opSettled("close", "MERGED"), true);
   assert.equal(opSettled("close", "OPEN"), false);
 });
+
+test("reviewTabProps: the props of the herdr tab that reviews a pull request", () =>
+  assert.deepEqual(reviewTabProps("o/r", 3), { view: "review", repo: "o/r", number: 3 }));

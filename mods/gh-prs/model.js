@@ -552,6 +552,10 @@ export function commitTabProps(repo, sha) {
   return { view: "commit", repo, sha };
 }
 
+export function reviewTabProps(repo, number) {
+  return { view: "review", repo, number };
+}
+
 // REST のコミットを、タブに出す形にする
 export function parseCommitFiles(stdout) {
   const c = JSON.parse(stdout);

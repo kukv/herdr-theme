@@ -8,6 +8,8 @@ import {
   fetchLists,
   parseCommand,
   relativeTime,
+  avatarColor,
+  tintBg,
   findNode,
   isPanelOpen,
   togglePanelCommands,
@@ -26,6 +28,10 @@ import {
   PR_DETAIL_QUERY,
   parsePrDetail,
   failedRunIds,
+  formatDuration,
+  checkTotals,
+  groupCommitsByDate,
+  mergeBlockers,
   tailLines,
   stripAnsi,
   mergeArgs,
@@ -108,6 +114,29 @@ test("relativeTime", () => {
   assert.equal(relativeTime("2026-01-01T23:15:00Z", now), "45m");
   assert.equal(relativeTime("2026-01-01T21:00:00Z", now), "3h");
   assert.equal(relativeTime("2025-12-30T00:00:00Z", now), "3d");
+  assert.equal(relativeTime("2025-12-26T00:00:01Z", now), "6d");
+  assert.equal(relativeTime("2025-12-26T00:00:00Z", now), "1w");
+  assert.equal(relativeTime("2025-12-19T00:00:00Z", now), "2w");
+  assert.equal(relativeTime("2025-10-01T00:00:00Z", now), "13w");
+});
+
+test("avatarColor: one of the design's avatar colors, stable per login", () => {
+  const palette = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+  for (const login of ["octo-user", "octo-two", "reviewer-a", "reviewer-b", "ghost", ""]) {
+    assert.ok(palette.includes(avatarColor(login)), login);
+    assert.equal(avatarColor(login), avatarColor(login));
+  }
+  const used = new Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(avatarColor));
+  assert.equal(used.size, 3);
+});
+
+test("tintBg: #rrggbbaa with a padded alpha byte", () => {
+  assert.equal(tintBg("#6fcf8a", 0.14), "#6fcf8a24");
+  assert.equal(tintBg("#f2777a", 0.06), "#f2777a0f");
+  assert.equal(tintBg("d73a4a", 0.12), "#d73a4a1f");
+  assert.equal(tintBg("#abc", 1), "#aabbccff");
+  assert.equal(tintBg("#e5c07bff", 0.1), "#e5c07b1a");
+  assert.equal(tintBg("#E5C07B", 0), "#e5c07b00");
 });
 
 test("findNode searches depth-first", () => {
@@ -191,6 +220,7 @@ test("parseSearchPage: rows, count, next", () => {
     author: "octo-user",
     reviewDecision: "APPROVED",
     checks: "success",
+    checkSummary: { passed: 6, failed: 0, pending: 0, total: 6 },
   });
   assert.equal(a.rows[1].checks, "failure");
   assert.equal(a.rows[1].isDraft, true);
@@ -205,6 +235,21 @@ test("parseSearchPage: rows, count, next", () => {
   assert.equal(c.next, null);
   assert.equal(c.rows.length, 1);
   assert.equal(c.rows[0].checks, "failure");
+});
+
+test("parseSearchPage: checkSummary from the rollup counts", () => {
+  const a = parseSearchPage(fx.mine);
+  assert.deepEqual(a.rows[1].checkSummary, { passed: 3, failed: 2, pending: 0, total: 5 });
+  const b = parseSearchPage(fx.assigned);
+  assert.deepEqual(b.rows[0].checkSummary, { passed: 1, failed: 0, pending: 3, total: 4 });
+  assert.equal(b.rows[1].checkSummary, null);
+  assert.equal(parseSearchPage(fx.review).rows[0].checkSummary, null);
+});
+
+test("LIST_QUERY asks for the rollup counts", () => {
+  assert.ok(
+    LIST_QUERY.includes("statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}"),
+  );
 });
 
 test("mergePages", () => {
@@ -248,8 +293,28 @@ const setNodes = (nodes) => (r, pr) => (pr.commits.nodes[0].commit.statusCheckRo
 test("splitRepo", () => assert.deepEqual(splitRepo("example-org/widgets"), { owner: "example-org", name: "widgets" }));
 
 test("PR_DETAIL_QUERY has required fields", () => {
-  for (const s of ["viewerCanMergeAsAdmin", "isCrossRepository", "headRepositoryOwner", "reviewThreads", "statusCheckRollup", "$number:Int!"])
+  for (const s of [
+    "viewerPermission", "isCrossRepository", "headRepositoryOwner", "reviewThreads", "statusCheckRollup", "$number:Int!",
+    "additions", "deletions", "mergeStateStatus", "commits(last:100){totalCount", "diffHunk", "startedAt", "completedAt",
+  ])
     assert.ok(PR_DETAIL_QUERY.includes(s), s);
+  assert.ok(!PR_DETAIL_QUERY.includes("viewerCanMergeAsAdmin"));
+});
+
+test("parsePrDetail size, commit count and merge state", () => {
+  const d = detail();
+  assert.equal(d.additions, 412);
+  assert.equal(d.deletions, 18);
+  assert.equal(d.commitCount, 1);
+  assert.equal(d.mergeStateStatus, "BLOCKED");
+  assert.equal(detail((r, pr) => (pr.commits.totalCount = 57)).commitCount, 57);
+});
+
+test("canAdmin follows viewerPermission", () => {
+  assert.equal(detail().canAdmin, true);
+  assert.equal(detail((r) => (r.viewerPermission = "WRITE")).canAdmin, false);
+  assert.equal(detail((r) => (r.viewerPermission = "MAINTAIN")).canAdmin, false);
+  assert.equal(detail((r) => (r.viewerPermission = null)).canAdmin, false);
 });
 
 test("parsePrDetail basics", () => {
@@ -326,11 +391,14 @@ test("reviewers merge", () => {
 
 test("checks mapping", () => {
   const c = detail().checks;
-  assert.deepEqual(c[0], { kind: "run", name: "build", state: "failure", url: "https://github.com/example-org/widgets/actions/runs/900/job/1001", jobId: 1001, runId: 900 });
+  assert.deepEqual(c[0], { kind: "run", name: "build", state: "failure", url: "https://github.com/example-org/widgets/actions/runs/900/job/1001", jobId: 1001, runId: 900, duration: "1m 12s" });
+  assert.equal(c[1].duration, null);
+  assert.equal(c[2].duration, "32s");
+  assert.equal(c[3].duration, null);
   assert.equal(c[1].state, "failure");
   assert.equal(c[2].state, "success");
   assert.equal(c[3].state, "pending");
-  assert.deepEqual(c[4], { kind: "status", name: "ci/legacy", state: "failure", url: "https://ci.example.com/legacy/1", jobId: null, runId: null });
+  assert.deepEqual(c[4], { kind: "status", name: "ci/legacy", state: "failure", url: "https://ci.example.com/legacy/1", jobId: null, runId: null, duration: null });
 });
 
 test("check conclusion mapping", () => {
@@ -374,6 +442,7 @@ test("threads and comments", () => {
     resolved: false,
     path: "src/cache.js",
     line: 10,
+    diffHunk: "@@ -1,3 +1,4 @@\n const a = 1;\n+const cache = {};",
     comments: [
       { author: "reviewer-a", body: "Why not a Map?", createdAt: "2026-01-02T00:00:00Z" },
       { author: "ghost", body: "Reply from deleted user", createdAt: "2026-01-02T01:00:00Z" },
@@ -381,6 +450,7 @@ test("threads and comments", () => {
   });
   assert.equal(d.threads[1].resolved, true);
   assert.equal(d.threads[1].line, null);
+  assert.equal(d.threads[1].diffHunk, null);
   assert.deepEqual(d.comments, [
     { author: "reviewer-c", body: "Looks good overall.", createdAt: "2026-01-04T00:00:00Z", url: "https://github.com/example-org/widgets/pull/42#issuecomment-1" },
   ]);
@@ -399,6 +469,64 @@ test("failedRunIds", () => {
     ]),
     [7, 3],
   );
+});
+
+test("formatDuration", () => {
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:32Z"), "32s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:09Z"), "9s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:01:12Z"), "1m 12s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:02:00Z"), "2m 0s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T01:05:30Z"), "1h 5m");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"), "0s");
+  assert.equal(formatDuration("2026-01-01T00:00:00Z", null), null);
+  assert.equal(formatDuration(null, "2026-01-01T00:00:00Z"), null);
+  assert.equal(formatDuration(undefined, undefined), null);
+});
+
+test("checkTotals counts skipped and neutral as passed", () => {
+  assert.deepEqual(checkTotals(detail().checks), { passed: 1, failed: 3, pending: 1, total: 5 });
+  assert.deepEqual(
+    checkTotals(["success", "skipped", "neutral", "failure", "pending", "success"].map((state) => ({ state }))),
+    { passed: 4, failed: 1, pending: 1, total: 6 },
+  );
+  assert.deepEqual(checkTotals([]), { passed: 0, failed: 0, pending: 0, total: 0 });
+});
+
+test("groupCommitsByDate: oldest first, Mon D headings, input order kept", () => {
+  const c = (oid, committedAt) => ({ oid, committedAt });
+  const commits = [
+    c("a", "2026-12-07T12:00:00Z"),
+    c("b", "2026-12-08T10:00:00Z"),
+    c("c", "2026-12-08T13:00:00Z"),
+    c("d", "2026-01-03T12:00:00Z"),
+  ];
+  assert.deepEqual(groupCommitsByDate(commits), [
+    { date: "Dec 7", commits: [commits[0]] },
+    { date: "Dec 8", commits: [commits[1], commits[2]] },
+    { date: "Jan 3", commits: [commits[3]] },
+  ]);
+  assert.deepEqual(groupCommitsByDate([]), []);
+});
+
+test("mergeBlockers: the sentence for the force-merge warning", () => {
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "review_required", conflicts: "clean" }, 1),
+    "The failing check and the missing review will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "failing", review: "approved", conflicts: "clean" }, 2),
+    "The failing checks will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "pending", review: "changes_requested", conflicts: "clean" }, 0),
+    "The pending checks and the requested changes will be skipped.",
+  );
+  assert.equal(
+    mergeBlockers({ checks: "none", review: "review_required", conflicts: "conflicting" }, 0),
+    "The missing review will be skipped.",
+  );
+  assert.equal(mergeBlockers({ checks: "passing", review: "approved", conflicts: "clean" }, 0), null);
+  assert.equal(mergeBlockers({ checks: "passing", review: "none", conflicts: "unknown" }, 0), null);
 });
 
 test("stripAnsi", () => {

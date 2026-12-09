@@ -25,7 +25,21 @@
               {
                 "commit": {
                   "statusCheckRollup": {
-                    "state": "SUCCESS"
+                    "state": "SUCCESS",
+                    "contexts": {
+                      "totalCount": 6,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 5
+                        },
+                        {
+                          "state": "SKIPPED",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": []
+                    }
                   }
                 }
               }
@@ -50,7 +64,26 @@
               {
                 "commit": {
                   "statusCheckRollup": {
-                    "state": "ERROR"
+                    "state": "ERROR",
+                    "contexts": {
+                      "totalCount": 5,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "SUCCESS",
+                          "count": 3
+                        },
+                        {
+                          "state": "FAILURE",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": [
+                        {
+                          "state": "ERROR",
+                          "count": 1
+                        }
+                      ]
+                    }
                   }
                 }
               }
@@ -86,7 +119,30 @@
               {
                 "commit": {
                   "statusCheckRollup": {
-                    "state": "EXPECTED"
+                    "state": "EXPECTED",
+                    "contexts": {
+                      "totalCount": 4,
+                      "checkRunCountsByState": [
+                        {
+                          "state": "IN_PROGRESS",
+                          "count": 1
+                        },
+                        {
+                          "state": "QUEUED",
+                          "count": 1
+                        },
+                        {
+                          "state": "SUCCESS",
+                          "count": 1
+                        }
+                      ],
+                      "statusContextCountsByState": [
+                        {
+                          "state": "EXPECTED",
+                          "count": 1
+                        }
+                      ]
+                    }
                   }
                 }
               }

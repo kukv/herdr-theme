@@ -6,13 +6,22 @@
       "title": "Fixture issue 7",
       "url": "https://github.com/example-org/widgets/issues/7",
       "state": "OPEN",
+      "createdAt": "2026-12-01T00:00:00Z",
       "body": "Something is broken.",
       "author": { "login": "octo-user" },
       "assignees": { "nodes": [{ "login": "octo-user" }, { "login": "octo-two" }] },
       "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] },
       "milestone": { "title": "v1.0" },
       "closedByPullRequestsReferences": {
-        "nodes": [{ "number": 9, "url": "https://github.com/example-org/gears/pull/9", "repository": { "nameWithOwner": "example-org/gears" } }]
+        "nodes": [{ "number": 9, "title": "Fix the broken widget", "state": "OPEN", "url": "https://github.com/example-org/gears/pull/9", "repository": { "nameWithOwner": "example-org/gears" } }]
+      },
+      "timelineItems": {
+        "nodes": [
+          { "__typename": "CrossReferencedEvent", "actor": { "login": "octo-two" }, "createdAt": "2026-12-01T12:00:00Z", "source": { "number": 5 } },
+          null,
+          { "__typename": "ConnectedEvent", "actor": null, "createdAt": "2026-12-02T12:00:00Z", "subject": { "number": 9 } },
+          { "__typename": "ConnectedEvent", "actor": { "login": "octo-user" }, "createdAt": "2026-12-02T13:00:00Z", "subject": {} }
+        ]
       },
       "comments": {
         "nodes": [

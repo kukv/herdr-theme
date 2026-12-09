@@ -4,9 +4,9 @@
       "issueCount": 2,
       "pageInfo": { "hasNextPage": false, "endCursor": null },
       "nodes": [
-        { "number": 1, "title": "Fixture issue 1", "url": "https://github.com/example-org/widgets/issues/1", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/widgets" }, "author": { "login": "octo-user" } },
+        { "number": 1, "title": "Fixture issue 1", "url": "https://github.com/example-org/widgets/issues/1", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/widgets" }, "author": { "login": "octo-user" }, "labels": { "nodes": [{ "name": "bug", "color": "d73a4a" }] }, "comments": { "totalCount": 3 } },
         null,
-        { "number": 2, "title": "Fixture issue 2", "url": "https://github.com/example-org/gears/issues/2", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/gears" }, "author": { "login": "octo-user" } }
+        { "number": 2, "title": "Fixture issue 2", "url": "https://github.com/example-org/gears/issues/2", "updatedAt": "2026-12-01T00:00:00Z", "repository": { "nameWithOwner": "example-org/gears" }, "author": { "login": "octo-user" }, "labels": { "nodes": [] }, "comments": { "totalCount": 0 } }
       ]
     }
   },

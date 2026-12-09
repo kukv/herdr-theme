@@ -44,7 +44,23 @@ export function relativeTime(iso, now) {
   if (sec < 60) return "now";
   if (sec < 3600) return `${Math.floor(sec / 60)}m`;
   if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
-  return `${Math.floor(sec / 86400)}d`;
+  const days = Math.floor(sec / 86400);
+  return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}
+
+// アバターの丸の色。ログイン名から決まった 1 色を選ぶ
+const AVATAR_COLORS = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+export function avatarColor(login) {
+  let h = 0;
+  for (const ch of login) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+// 色を薄めた背景（#rrggbbaa）。ラベルの色のように # のない値も受け取る
+export function tintBg(hex, alpha) {
+  let h = hex.replace(/^#/, "").toLowerCase();
+  if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  return `#${h.slice(0, 6)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 }
 
 export function findNode(tree, id) {
@@ -150,7 +166,7 @@ export function searchQuery(qualifier) {
   return "is:pr is:open archived:false " + qualifier;
 }
 
-export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`;
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url isDraft updatedAt repository{nameWithOwner} author{login} reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state contexts{totalCount checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}`;
 
 export const COUNT_QUERY = `query($q:String!){search(type: ISSUE, query: $q, first: 0){issueCount}}`;
 
@@ -176,17 +192,35 @@ export function parseSearchPage(data) {
       author: n.author?.login ?? "ghost",
       reviewDecision: n.reviewDecision ?? null,
       checks: CHECKS[n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state] ?? null,
+      checkSummary: checkSummary(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
     }));
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
 
-export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable reviewDecision viewerCanMergeAsAdmin reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
 
 const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
 const CONFLICTS = { MERGEABLE: "clean", CONFLICTING: "conflicting" };
 const RUN_FAILURES = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"];
 const STATUS_STATES = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDING: "pending", EXPECTED: "pending" };
+const RUN_PENDING = ["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"];
+
+// 一覧の行の「✓ 6/6」用。skipped と neutral は passed に数える（checkTotals と同じ数え方）
+function checkSummary(contexts) {
+  if (!contexts) return null;
+  const out = { passed: 0, failed: 0, pending: 0, total: 0 };
+  for (const { state, count } of contexts.checkRunCountsByState ?? []) {
+    const key = RUN_FAILURES.includes(state) ? "failed" : RUN_PENDING.includes(state) ? "pending" : "passed";
+    out[key] += count;
+  }
+  for (const { state, count } of contexts.statusContextCountsByState ?? []) {
+    const st = STATUS_STATES[state];
+    out[st === "failure" ? "failed" : st === "pending" ? "pending" : "passed"] += count;
+  }
+  out.total = contexts.totalCount ?? out.passed + out.failed + out.pending;
+  return out;
+}
 
 function runState(n) {
   if (n.status !== "COMPLETED") return "pending";
@@ -198,7 +232,7 @@ function runState(n) {
 
 function parseCheck(n) {
   if (n.__typename === "StatusContext") {
-    return { kind: "status", name: n.context, state: STATUS_STATES[n.state] ?? "neutral", url: n.targetUrl, jobId: null, runId: null };
+    return { kind: "status", name: n.context, state: STATUS_STATES[n.state] ?? "neutral", url: n.targetUrl, jobId: null, runId: null, duration: null };
   }
   return {
     kind: "run",
@@ -207,6 +241,7 @@ function parseCheck(n) {
     url: n.detailsUrl,
     jobId: n.databaseId ?? null,
     runId: n.checkSuite?.workflowRun?.databaseId ?? null,
+    duration: formatDuration(n.startedAt, n.completedAt),
   };
 }
 
@@ -242,6 +277,10 @@ export function parsePrDetail(data, repo) {
     headRefName: pr.headRefName,
     baseRefName: pr.baseRefName,
     isCrossRepository: pr.isCrossRepository === true,
+    additions: pr.additions ?? 0,
+    deletions: pr.deletions ?? 0,
+    commitCount: pr.commits?.totalCount ?? (pr.commits?.nodes ?? []).length,
+    mergeStateStatus: pr.mergeStateStatus ?? null,
     headOwner: pr.headRepositoryOwner?.login ?? null,
     status: {
       checks: ROLLUP[rollup?.state] ?? "none",
@@ -253,7 +292,7 @@ export function parsePrDetail(data, repo) {
       r.mergeCommitAllowed && "merge",
       r.rebaseMergeAllowed && "rebase",
     ].filter(Boolean),
-    canAdmin: pr.viewerCanMergeAsAdmin === true,
+    canAdmin: r.viewerPermission === "ADMIN",
     reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
     labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
     threads: (pr.reviewThreads?.nodes ?? []).map((t) => ({
@@ -261,6 +300,7 @@ export function parsePrDetail(data, repo) {
       resolved: t.isResolved,
       path: t.path,
       line: t.line,
+      diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
       comments: (t.comments?.nodes ?? []).map((c) => ({
         author: c.author?.login ?? "ghost",
         body: c.body,
@@ -282,6 +322,53 @@ export function parsePrDetail(data, repo) {
     })),
     checks: (rollup?.contexts?.nodes ?? []).filter((n) => n).map(parseCheck),
   };
+}
+
+// 所要時間（「32s」「1m 12s」「1h 5m」）。どちらかの時刻がなければ null
+export function formatDuration(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const sec = Math.max(0, Math.round((Date.parse(endIso) - Date.parse(startIso)) / 1000));
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m`;
+}
+
+// Checks のまとめと詳細のタブの件数。skipped と neutral は passed に数える
+export function checkTotals(checks) {
+  const out = { passed: 0, failed: 0, pending: 0, total: checks.length };
+  for (const c of checks) {
+    if (c.state === "failure") out.failed++;
+    else if (c.state === "pending") out.pending++;
+    else out.passed++;
+  }
+  return out;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// コミットをローカルの日付ごとにまとめる。並びは受け取った順（GitHub の古い順）のまま
+export function groupCommitsByDate(commits) {
+  const groups = [];
+  for (const c of commits) {
+    const d = new Date(c.committedAt);
+    const date = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    const last = groups.at(-1);
+    if (last && last.date === date) last.commits.push(c);
+    else groups.push({ date, commits: [c] });
+  }
+  return groups;
+}
+
+// 強制マージで飛ばす条件の警告文。飛ばすものがなければ null。
+// コンフリクトは --admin でも飛ばせないので入れない
+export function mergeBlockers(status, failedCount) {
+  const parts = [];
+  if (status.checks === "failing") parts.push(failedCount === 1 ? "failing check" : "failing checks");
+  if (status.checks === "pending") parts.push("pending checks");
+  if (status.review === "review_required") parts.push("missing review");
+  if (status.review === "changes_requested") parts.push("requested changes");
+  if (parts.length === 0) return null;
+  return `The ${parts.join(" and the ")} will be skipped.`;
 }
 
 export function failedRunIds(checks) {

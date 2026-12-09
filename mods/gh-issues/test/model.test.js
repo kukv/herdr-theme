@@ -8,6 +8,8 @@ import {
   fetchLists,
   parseCommand,
   relativeTime,
+  avatarColor,
+  tintBg,
   findNode,
   isPanelOpen,
   togglePanelCommands,
@@ -92,6 +94,29 @@ test("relativeTime", () => {
   assert.equal(relativeTime("2026-01-01T23:15:00Z", now), "45m");
   assert.equal(relativeTime("2026-01-01T21:00:00Z", now), "3h");
   assert.equal(relativeTime("2025-12-30T00:00:00Z", now), "3d");
+  assert.equal(relativeTime("2025-12-26T00:00:01Z", now), "6d");
+  assert.equal(relativeTime("2025-12-26T00:00:00Z", now), "1w");
+  assert.equal(relativeTime("2025-12-19T00:00:00Z", now), "2w");
+  assert.equal(relativeTime("2025-10-01T00:00:00Z", now), "13w");
+});
+
+test("avatarColor: one of the design's avatar colors, stable per login", () => {
+  const palette = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+  for (const login of ["octo-user", "octo-two", "reviewer-a", "reviewer-b", "ghost", ""]) {
+    assert.ok(palette.includes(avatarColor(login)), login);
+    assert.equal(avatarColor(login), avatarColor(login));
+  }
+  const used = new Set(["a", "b", "c", "d", "e", "f", "g", "h"].map(avatarColor));
+  assert.equal(used.size, 3);
+});
+
+test("tintBg: #rrggbbaa with a padded alpha byte", () => {
+  assert.equal(tintBg("#6fcf8a", 0.14), "#6fcf8a24");
+  assert.equal(tintBg("#f2777a", 0.06), "#f2777a0f");
+  assert.equal(tintBg("d73a4a", 0.12), "#d73a4a1f");
+  assert.equal(tintBg("#abc", 1), "#aabbccff");
+  assert.equal(tintBg("#e5c07bff", 0.1), "#e5c07b1a");
+  assert.equal(tintBg("#E5C07B", 0), "#e5c07b00");
 });
 
 test("findNode searches depth-first", () => {
@@ -152,6 +177,8 @@ test("LIST_QUERY text", () => {
     assert.ok(LIST_QUERY.includes(s), s);
   }
   assert.ok(!LIST_QUERY.includes("PullRequest"));
+  assert.ok(LIST_QUERY.includes("labels(first:1){nodes{name color}}"));
+  assert.ok(LIST_QUERY.includes("comments{totalCount}"));
 });
 
 test("parseSearchPage: rows, count, next, null nodes skipped, ghost author", () => {
@@ -166,11 +193,17 @@ test("parseSearchPage: rows, count, next, null nodes skipped, ghost author", () 
     url: `https://github.com/${W}/issues/1`,
     updatedAt: "2026-12-01T00:00:00Z",
     author: "octo-user",
+    label: { name: "bug", color: "d73a4a" },
+    commentCount: 3,
   });
+  assert.equal(a.rows[1].label, null);
+  assert.equal(a.rows[1].commentCount, 0);
   const b = parseSearchPage(fx.assigned);
   assert.equal(b.count, 87);
   assert.equal(b.next, "CUR1");
   assert.equal(b.rows[1].author, "ghost");
+  assert.equal(b.rows[1].label, null);
+  assert.equal(b.rows[1].commentCount, 0);
   assert.equal(parseSearchPage(fx.assignedPage2).next, null);
 });
 
@@ -215,6 +248,9 @@ test("ISSUE_DETAIL_QUERY has required fields", () => {
   for (const s of [
     "$owner:String!", "$name:String!", "$number:Int!", "issue(number:$number)", "state", "assignees(first:20)",
     "labels(first:20)", "milestone{title}", "closedByPullRequestsReferences(first:10)", "comments(first:100)",
+    "createdAt", "nodes{number title state url", "timelineItems(first:50,itemTypes:[CONNECTED_EVENT,CROSS_REFERENCED_EVENT])",
+    "... on ConnectedEvent{actor{login} createdAt subject{... on PullRequest{number} ... on Issue{number}}}",
+    "... on CrossReferencedEvent{actor{login} createdAt source{... on PullRequest{number} ... on Issue{number}}}",
   ]) {
     assert.ok(ISSUE_DETAIL_QUERY.includes(s), s);
   }
@@ -228,12 +264,17 @@ test("parseIssueDetail basics", () => {
     title: "Fixture issue 7",
     url: `https://github.com/${W}/issues/7`,
     state: "OPEN",
+    createdAt: "2026-12-01T00:00:00Z",
     author: "octo-user",
     body: "Something is broken.",
     assignees: ["octo-user", "octo-two"],
     labels: [{ name: "bug", color: "d73a4a" }],
     milestone: "v1.0",
-    linkedPrs: [{ repo: G, number: 9, url: `https://github.com/${G}/pull/9` }],
+    linkedPrs: [{ repo: G, number: 9, title: "Fix the broken widget", state: "OPEN", url: `https://github.com/${G}/pull/9` }],
+    events: [
+      { kind: "referenced", actor: "octo-two", number: 5, createdAt: "2026-12-01T12:00:00Z" },
+      { kind: "linked", actor: "ghost", number: 9, createdAt: "2026-12-02T12:00:00Z" },
+    ],
     comments: [
       { author: "octo-two", body: "Looking into it.", createdAt: "2026-12-02T00:00:00Z", url: `https://github.com/${W}/issues/7#issuecomment-1` },
       { author: "ghost", body: "Thanks", createdAt: "2026-12-03T00:00:00Z", url: `https://github.com/${W}/issues/7#issuecomment-2` },
@@ -249,6 +290,7 @@ test("parseIssueDetail fallbacks", () => {
     i.state = "CLOSED";
     i.assignees.nodes = [];
     i.closedByPullRequestsReferences.nodes = [];
+    i.timelineItems = null;
   });
   assert.equal(d.milestone, null);
   assert.equal(d.body, "No description provided.");
@@ -256,6 +298,7 @@ test("parseIssueDetail fallbacks", () => {
   assert.equal(d.state, "CLOSED");
   assert.deepEqual(d.assignees, []);
   assert.deepEqual(d.linkedPrs, []);
+  assert.deepEqual(d.events, []);
 });
 
 test("issueCloseArgs", () => {

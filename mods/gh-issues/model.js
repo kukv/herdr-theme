@@ -44,7 +44,23 @@ export function relativeTime(iso, now) {
   if (sec < 60) return "now";
   if (sec < 3600) return `${Math.floor(sec / 60)}m`;
   if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
-  return `${Math.floor(sec / 86400)}d`;
+  const days = Math.floor(sec / 86400);
+  return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}
+
+// アバターの丸の色。ログイン名から決まった 1 色を選ぶ
+const AVATAR_COLORS = ["#3a4a63", "#5a4a3a", "#3d5a4a"];
+export function avatarColor(login) {
+  let h = 0;
+  for (const ch of login) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
+}
+
+// 色を薄めた背景（#rrggbbaa）。ラベルの色のように # のない値も受け取る
+export function tintBg(hex, alpha) {
+  let h = hex.replace(/^#/, "").toLowerCase();
+  if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  return `#${h.slice(0, 6)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 }
 
 export function findNode(tree, id) {
@@ -149,7 +165,7 @@ export function searchQuery(q) {
   return "is:issue is:open archived:false " + q;
 }
 
-export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on Issue{number title url updatedAt repository{nameWithOwner} author{login}}}}}`;
+export const LIST_QUERY = `query($q:String!,$after:String){search(type: ISSUE, first: 100, query: $q, after: $after){issueCount pageInfo{hasNextPage endCursor} nodes{... on Issue{number title url updatedAt repository{nameWithOwner} author{login} labels(first:1){nodes{name color}} comments{totalCount}}}}}`;
 
 export function parseSearchPage(data) {
   const s = data.search;
@@ -162,11 +178,25 @@ export function parseSearchPage(data) {
       url: n.url,
       updatedAt: n.updatedAt,
       author: n.author?.login ?? "ghost",
+      label: n.labels?.nodes?.[0] ? { name: n.labels.nodes[0].name, color: n.labels.nodes[0].color } : null,
+      commentCount: n.comments?.totalCount ?? 0,
     }));
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
 
-export const ISSUE_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){id number title url state body author{login} assignees(first:20){nodes{login}} labels(first:20){nodes{name color}} milestone{title} closedByPullRequestsReferences(first:10){nodes{number url repository{nameWithOwner}}} comments(first:100){nodes{author{login} body createdAt url}}}}}`;
+export const ISSUE_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){id number title url state createdAt body author{login} assignees(first:20){nodes{login}} labels(first:20){nodes{name color}} milestone{title} closedByPullRequestsReferences(first:10){nodes{number title state url repository{nameWithOwner}}} timelineItems(first:50,itemTypes:[CONNECTED_EVENT,CROSS_REFERENCED_EVENT]){nodes{__typename ... on ConnectedEvent{actor{login} createdAt subject{... on PullRequest{number} ... on Issue{number}}} ... on CrossReferencedEvent{actor{login} createdAt source{... on PullRequest{number} ... on Issue{number}}}}} comments(first:100){nodes{author{login} body createdAt url}}}}}`;
+
+// タイムラインの出来事。{ kind: "linked" | "referenced", actor, number, createdAt }。番号の取れないものは落とす
+function parseEvent(e) {
+  const number = e.__typename === "ConnectedEvent" ? e.subject?.number : e.source?.number;
+  if (number == null) return null;
+  return {
+    kind: e.__typename === "ConnectedEvent" ? "linked" : "referenced",
+    actor: e.actor?.login ?? "ghost",
+    number,
+    createdAt: e.createdAt,
+  };
+}
 
 export function parseIssueDetail(data, repo) {
   const i = data.repository.issue;
@@ -177,6 +207,7 @@ export function parseIssueDetail(data, repo) {
     title: i.title,
     url: i.url,
     state: i.state,
+    createdAt: i.createdAt,
     author: i.author?.login ?? "ghost",
     body: i.body || "No description provided.",
     assignees: (i.assignees?.nodes ?? []).map((a) => a.login),
@@ -185,8 +216,11 @@ export function parseIssueDetail(data, repo) {
     linkedPrs: (i.closedByPullRequestsReferences?.nodes ?? []).map((p) => ({
       repo: p.repository.nameWithOwner,
       number: p.number,
+      title: p.title,
+      state: p.state,
       url: p.url,
     })),
+    events: (i.timelineItems?.nodes ?? []).filter((e) => e).map(parseEvent).filter((e) => e),
     comments: (i.comments?.nodes ?? []).map((c) => ({
       author: c.author?.login ?? "ghost",
       body: c.body,

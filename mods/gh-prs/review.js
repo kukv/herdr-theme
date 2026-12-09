@@ -8,7 +8,7 @@ import { button } from "./ui.js";
 import {
   REVIEW_HEAD_QUERY, canSubmitReview, commentCounts, contentWidth, diffRows, draftKey, dropDraft, dropDrafts, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
-  rangePosition, relativeTime, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
+  rangePosition, relativeTime, replyThreadMutation, reviewEvents, reviewPosition, savedDrafts, threadWhere, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
 
 const FILES_TIMEOUT = 60000;
@@ -25,8 +25,11 @@ export function initReviewTab(view, p, cx) {
     // drafts は書き溜め、outdated は今の diff に行がない書き溜めの id、pushed は保存後に push されたか
     drafts: [], outdated: new Set(), pushed: false,
     // compose は下部の入力欄の位置（id は編集中の書き溜め、新しいコメントなら null）
-    compose: null,
+    // reply はスレッドへの返信のモード（スレッドの id）で、replying は送信中、replyError は失敗の文言
+    compose: null, replying: false, replyError: "",
     event: "COMMENT", confirm: false, confirmGen: 0, busy: false, error: "", submitted: false,
+    // discard は Discard review の確認中か
+    discard: false, discardGen: 0,
   };
   view.lineBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 3 });
   view.bodyBox = TextareaState.new({ placeholder: "Leave a review summary…", rows: 3 });
@@ -142,6 +145,7 @@ function saveDrafts(view, change) {
   setShared(key, next);
   useDrafts(r, savedDrafts(next));
   r.confirm = false;
+  r.discard = false;
   r.submitted = false;
 }
 
@@ -149,7 +153,8 @@ function saveDrafts(view, change) {
 // 行の番号（ファイルの diff の中の位置）で、Shift クリックで範囲を広げるときの起点と、選択中の色に使う。編集で開いたときは null
 function openCompose(view, pos, draft, cx, file = null, from = null, to = from) {
   const r = view.review;
-  r.compose = { ...pos, id: draft?.id ?? null, file, from, to };
+  r.compose = { ...pos, id: draft?.id ?? null, reply: null, file, from, to };
+  r.replyError = "";
   r.confirm = false;
   view.lineBox.set_value(draft?.body ?? "");
   view.lineBox.focus();
@@ -158,6 +163,7 @@ function openCompose(view, pos, draft, cx, file = null, from = null, to = from) 
 
 function closeCompose(view, cx) {
   view.review.compose = null;
+  view.review.replyError = "";
   view.lineBox.set_value("");
   cx.notify();
 }
@@ -171,6 +177,43 @@ function addComment(view, cx) {
   if (c.startLine !== undefined) Object.assign(draft, { startLine: c.startLine, startSide: c.startSide });
   saveDrafts(view, (comments) => putDraft(comments, draft));
   closeCompose(view, cx);
+}
+
+// スレッドへの返信の欄を開く（返信は押した時点で GitHub に送る）
+function openReply(view, th, cx) {
+  const r = view.review;
+  r.compose = { path: th.path, line: th.line, startLine: th.startLine, id: null, reply: th.id, file: null, from: null, to: null };
+  r.replyError = "";
+  view.lineBox.set_value("");
+  view.lineBox.focus();
+  cx.notify();
+}
+
+function sendReply(view, cx) {
+  const r = view.review;
+  const c = r.compose;
+  const body = view.lineBox.value();
+  if (!c?.reply || r.replying || body.trim() === "") return;
+  r.replying = true;
+  r.replyError = "";
+  cx.notify();
+  cx.spawn(async (cx) => {
+    let res;
+    try {
+      const m = replyThreadMutation(c.reply, body);
+      res = await view.gh.graphql(m.query, m.vars);
+    } catch (e) {
+      res = { state: "error", message: String(e?.message ?? e) };
+    }
+    r.replying = false;
+    if (res.state === "ok") {
+      if (r.compose === c) closeCompose(view, cx);
+      refreshThreads(view, cx);
+    } else if (r.compose === c) {
+      r.replyError = res.message || "Could not send the reply.";
+    }
+    cx.notify();
+  });
 }
 
 function deleteDraft(view, id, cx) {
@@ -222,6 +265,9 @@ function clickRow(view, row, shift, cx) {
     if (r.head.state === "OPEN" && reviewPosition(row.line)) clickLine(view, row.file, row.index, shift, cx);
   } else if (row.kind === "draft") {
     openCompose(view, draftPos(row.draft), row.draft, cx);
+  } else if (row.kind === "thread") {
+    // 閉じた PR には返信しない
+    if (r.head.state === "OPEN") openReply(view, row.thread, cx);
   }
 }
 
@@ -278,14 +324,14 @@ function draftView(d, outdated, { editing = false, action = null } = {}) {
 }
 
 // 送信済みのスレッド。高さは model.js の threadHeight と合わせる（印の行と見出しは 18、本文の行の高さ 19）
-function postedThread(th) {
+// Resolved のスレッドは diff に出さない（diffRows）。replying は下部の欄で返信中か
+function postedThread(th, replying) {
   const t = theme();
   const now = Date.now();
-  return v_flex().gap(8).px(12).py(8).border_t_1().border_b_1().border_color(t.border).bg(t.surface)
-    .when(th.resolved || th.line == null, (el) => el.child(h_flex().h(18).gap(6).items_center().text_size(11.5).text_color(t.muted)
-      .when(th.line == null, (e) => e.child(div().child(threadWhere(th))))
-      .when(th.line == null, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated")))
-      .when(th.resolved, (e) => e.child(div().px(5).rounded(4).bg(tintBg(t.ansi5, 0.15)).text_color(t.ansi5).child("Resolved")))))
+  return v_flex().gap(8).px(12).py(8).border_t_1().border_b_1().border_color(replying ? t.accent : t.border).bg(t.surface)
+    .when(th.line == null, (el) => el.child(h_flex().h(18).gap(6).items_center().text_size(11.5).text_color(t.muted)
+      .child(div().child(threadWhere(th)))
+      .child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated"))))
     .children(th.comments.map((c) => v_flex().gap(2)
       .child(h_flex().h(18).gap(4).items_center().text_size(11.5).text_color(t.muted)
         .child(svg("mods/gh-prs/comment.svg").flex_none().size(12))
@@ -300,6 +346,7 @@ function composePanel(view) {
   const t = theme();
   const r = view.review;
   const c = r.compose;
+  if (c.reply) return replyPanel(view);
   const draft = c.id === null ? null : r.drafts.find((d) => d.id === c.id) ?? null;
   const outdated = draft !== null && r.outdated.has(draft.id);
   const editable = !outdated && r.head.state === "OPEN";
@@ -319,6 +366,24 @@ function composePanel(view) {
       .when(editable, (el) => el.child(button("gh-prs-review-add", draft !== null ? "Save" : "Add comment", {
         kind: "primary", onClick: (_e, cx) => addComment(view, cx),
       }))));
+}
+
+// 下部の欄の返信のモード: スレッドの場所、入力欄、Cancel と Reply（押した時点で GitHub に送る）
+function replyPanel(view) {
+  const t = theme();
+  const r = view.review;
+  const c = r.compose;
+  return v_flex().flex_none().px(14).py(10).gap(8).border_t_1().border_color(t.border)
+    .child(div().text_size(12).text_color(t.muted).font_family(String(settings().font_family)).truncate()
+      .child(`Reply to ${threadWhere({ path: c.path, line: c.line, startLine: c.startLine ?? null })}`))
+    .child(Textarea.new(view.lineBox).w_full().px(10).py(6).rounded(8)
+      .border_1().border_color(t.input).focus((s) => s.border_color(t.accent)).text_size(12))
+    .when(r.replyError !== "", (el) => el.child(div().text_size(12).text_color(t.ansi1).child(r.replyError)))
+    .child(h_flex().gap(8).justify_end()
+      .child(button("gh-prs-review-cancel", "Cancel", { kind: "ghost", onClick: (_e, cx) => closeCompose(view, cx) }))
+      .child(button("gh-prs-review-reply", r.replying ? "Replying…" : "Reply", {
+        kind: "primary", disabled: r.replying, onClick: (_e, cx) => sendReply(view, cx),
+      })));
 }
 
 // 書き溜めのうち、ファイルごと PR から消えたもの（カードがないので上にまとめる）
@@ -352,15 +417,26 @@ function radio(r, event) {
     .child(EVENT_LABELS[event]);
 }
 
-function askConfirm(r, cx) {
-  r.confirm = true;
-  const gen = ++r.confirmGen;
+// 2 回目のクリックで確定するボタンの確認中にする（key は "confirm"＝Submit か "discard"）。CONFIRM_MS で戻す
+function askConfirm(r, cx, key = "confirm") {
+  r.confirm = false;
+  r.discard = false;
+  r[key] = true;
+  const gen = ++r[`${key}Gen`];
   cx.timer.after(CONFIRM_MS, (cx) => {
-    if (r.confirmGen === gen && r.confirm) {
-      r.confirm = false;
+    if (r[`${key}Gen`] === gen && r[key]) {
+      r[key] = false;
       cx.notify();
     }
   });
+  cx.notify();
+}
+
+// 書き溜めを全部取り下げる（shared のキーを null にする）
+function discardReview(view, cx) {
+  const r = view.review;
+  saveDrafts(view, () => []);
+  if (r.compose !== null && r.compose.id !== null) closeCompose(view, cx);
   cx.notify();
 }
 
@@ -414,6 +490,11 @@ function submitBar(view) {
     if (!r.confirm) return askConfirm(r, cx);
     submitReview(view, active, cx);
   };
+  const discard = (_e, cx) => {
+    if (r.busy) return;
+    if (!r.discard) return askConfirm(r, cx, "discard");
+    discardReview(view, cx);
+  };
   const label = r.busy ? "Submitting…" : r.confirm ? "Confirm submit" : "Submit review";
   const n = active.length;
   return bar
@@ -425,12 +506,15 @@ function submitBar(view) {
     .child(h_flex().gap(8).items_end()
       .child(Textarea.new(view.bodyBox).flex_1().min_w(0).px(10).py(6).rounded(8)
         .border_1().border_color(t.input).focus((s) => s.border_color(t.accent)).text_size(12))
+      .when(r.drafts.length > 0, (el) => el.child(button("gh-prs-review-discard", r.discard ? "Confirm discard" : "Discard review", {
+        kind: "ghost", h: 32, px: 14, disabled: r.busy, onClick: discard,
+      })))
       .child(button("gh-prs-review-submit", label, { kind: "primary", h: 32, px: 14, disabled: r.busy || !can, onClick: submit })));
 }
 
 // 書き溜めの行が下部の欄で編集中か、diff の行が選んだ範囲に入るか
 function isEditing(r, row) {
-  return r.compose !== null && r.compose.id === row.draft.id;
+  return r.compose !== null && r.compose.id !== null && r.compose.id === row.draft.id;
 }
 
 function inSelection(r, row) {
@@ -461,6 +545,8 @@ export function renderReviewTab(view, _cx) {
         onFile: (i, cx) => showFile(r, i, cx),
         counts: commentCounts(r.files, r.head.threads, r.drafts),
       })))
+      // 下部の入力欄は diff の列に収め、ツリーの下には伸ばさない
+      .child(v_flex().flex_1().min_w(0).h_full()
       .child(renderDiffList({
         id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),
         width: Math.max(diffViewWidth(r.list), r.textWidth),
@@ -471,11 +557,11 @@ export function renderReviewTab(view, _cx) {
         },
         noPatchText: (row) => (row.noPatch ? "Can't comment on this file here." : "No diff to show (binary or too large)."),
         renderComment: (row) => (row.kind === "thread"
-          ? postedThread(row.thread)
+          ? postedThread(row.thread, r.compose?.reply === row.thread.id)
           : draftView(row.draft, row.outdated, { editing: isEditing(r, row) })),
         selected: (row) => inSelection(r, row),
         pointer: (row) => r.head.state === "OPEN" && reviewPosition(row.line) !== null,
-      })))
-    .when(r.compose !== null, (el) => el.child(composePanel(view)))
+      }))
+      .when(r.compose !== null, (el) => el.child(composePanel(view)))))
     .child(submitBar(view));
 }

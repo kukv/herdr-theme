@@ -25,7 +25,7 @@ export function openDetail(view, repo, number, cx) {
   closeDetail(view);
   view.state.detail = {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
-    busy: null, opError: "", confirm: null, confirmGen: 0,
+    busy: null, settling: null, opError: "", confirm: null, confirmGen: 0,
     method: null, methodOpen: false, admin: false, closing: false, openResolved: new Set(),
     expanded: new Set(), logs: new Map(),
   };
@@ -106,7 +106,7 @@ async function fetchDetail(view, cx, d, gen) {
 }
 
 // 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す。
-// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling" のまま
+// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling"、settling は settle のまま
 export function runOp(view, cx, key, task, onOk, settle) {
   const d = view.state.detail;
   if (!d || d.busy) return;
@@ -124,6 +124,7 @@ export function runOp(view, cx, key, task, onOk, settle) {
     if (view.state.detail !== d) return;
     if (r.state === "ok" && settle) {
       d.busy = "settling";
+      d.settling = settle;
       if (onOk) onOk(cx);
       cx.notify();
       await settleDetail(view, cx, d, settle);
@@ -149,11 +150,14 @@ async function settleDetail(view, cx, d, settle) {
     if (view.state.detail !== d) return;
     if (opSettled(settle, d.pr.state)) {
       d.busy = null;
+      d.settling = null;
+      view.refresh(cx);
       cx.notify();
       return;
     }
   }
   d.busy = null;
+  d.settling = null;
   d.opError = "GitHub has not updated yet. Reload to check.";
   view.refresh(cx);
   cx.notify();

@@ -149,7 +149,7 @@ function mergeBox(view) {
     runOp(view, cx, "close", () => view.gh.run(closeArgs({ repo: d.repo, number: d.number, comment })),
       (cx) => { view.closeBox.set_value(""); d.closing = false; view.refresh(cx); }, "close");
   };
-  const mergeLabel = d.busy === "merge" ? "Merging…"
+  const mergeLabel = d.busy === "merge" || d.settling === "merge" ? "Merging…"
     : d.confirm === "merge" ? "Confirm merge" : MERGE_LABELS[d.method];
   return v_flex().p(12).gap(10).rounded(8).border_1().border_color(t.border)
     .child(h_flex().items_center().justify_between()
@@ -184,7 +184,7 @@ function mergeBox(view) {
         .child(button("gh-prs-close-cancel", "Cancel", {
           kind: "ghost", disabled: busy, onClick: act(view, () => { d.closing = false; }),
         }))
-        .child(button("gh-prs-close", d.busy === "close" ? "Closing…"
+        .child(button("gh-prs-close", d.busy === "close" || d.settling === "close" ? "Closing…"
           : d.confirm === "close" ? "Confirm close" : "Close pull request",
         { kind: "danger", disabled: busy, onClick: close })))));
 }

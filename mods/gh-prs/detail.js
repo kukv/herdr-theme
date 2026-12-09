@@ -1,9 +1,9 @@
 import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
-import { exec, settings, theme } from "herdr";
+import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
-  PR_DETAIL_QUERY, commentArgs, failedRunIds, jobLogArgs, parsePrDetail, relativeTime,
-  rerunFailedArgs, splitRepo, stripAnsi, tailLines,
+  PR_DETAIL_QUERY, commentArgs, failedRunIds, jobLogArgs, parsePrDetail, parseRemotes,
+  parseWorktreeList, relativeTime, rerunFailedArgs, splitRepo, stripAnsi, tailLines, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button } from "./ui.js";
@@ -18,6 +18,7 @@ const LOG_TIMEOUT = 60000;
 const LOG_LINES = 200;
 const LOG_LINE_PX = 16;
 const LOG_MAX_PX = 320;
+const FETCH_TIMEOUT = 60000;
 
 export function openDetail(view, repo, number, cx) {
   closeDetail(view);
@@ -115,6 +116,84 @@ export function runOp(view, cx, key, task, onOk) {
     } else {
       d.opError = r.message || "The command failed.";
     }
+    cx.notify();
+  });
+}
+
+// このマシンのスペースと、そのフォルダにある clone を集める。git は読むだけ。失敗したフォルダは飛ばす
+async function localClones() {
+  const local = spaces().filter((s) => s.machine == null);
+  const paneList = panes();
+  const list = local.map((s) => {
+    const tabIds = new Set(s.tabs.map((t) => t.id));
+    return {
+      id: s.id,
+      folder: s.folder,
+      cwds: paneList.filter((p) => tabIds.has(p.tab)).map((p) => p.cwd).filter(Boolean),
+    };
+  });
+  const clones = [];
+  const seen = new Set();
+  for (const s of list) {
+    if (!s.folder || seen.has(s.folder)) continue;
+    seen.add(s.folder);
+    try {
+      const remotes = await exec("git", ["-C", s.folder, "remote", "-v"]);
+      const wts = await exec("git", ["-C", s.folder, "worktree", "list", "--porcelain"]);
+      if (remotes.code !== 0 || wts.code !== 0) continue;
+      clones.push({
+        spaceId: s.id, folder: s.folder,
+        remotes: parseRemotes(remotes.stdout), worktrees: parseWorktreeList(wts.stdout),
+      });
+    } catch {
+      // git が動かないフォルダは飛ばす
+    }
+  }
+  return { clones, spaces: list };
+}
+
+// PR のブランチを worktree で開く。あれば移動し、なければ取得してから worktree のダイアログを開く
+function openWorktree(view, cx) {
+  const d = view.state.detail;
+  if (!d || !d.pr || d.busy) return;
+  const pr = d.pr;
+  d.busy = "worktree";
+  d.opError = "";
+  cx.notify();
+  cx.spawn(async (cx) => {
+    let error = "";
+    try {
+      const { clones, spaces: list } = await localClones();
+      const plan = worktreePlan({
+        prRepo: pr.repo, number: pr.number, branch: pr.headRefName,
+        isCrossRepository: pr.isCrossRepository, headOwner: pr.headOwner, clones, spaces: list,
+      });
+      if (plan.kind === "goto") {
+        run("space.select", { id: plan.spaceId });
+      } else if (plan.kind === "missing") {
+        error = `No local clone of ${pr.repo} is open in a space on this machine.`;
+      } else {
+        let ok = true;
+        if (plan.fetch) {
+          const r = await exec("git", plan.fetch, { timeout: FETCH_TIMEOUT });
+          if (r.code !== 0) {
+            ok = false;
+            error = r.stderr.trim().split("\n")[0] || "git fetch failed.";
+          }
+        }
+        if (ok) {
+          openOverlay({
+            mod: "worktree", kind: "dialog", width: 480, height: 300,
+            props: { space: plan.space, folder: plan.folder, branch: plan.branch },
+          });
+        }
+      }
+    } catch (e) {
+      error = String(e?.message ?? e);
+    }
+    if (view.state.detail !== d) return;
+    d.busy = null;
+    d.opError = error;
     cx.notify();
   });
 }
@@ -378,7 +457,10 @@ function footer(view) {
       }))
       .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
         .child(svg("mods/gh-prs/pr.svg").size(13)).child("Open in worktree"),
-      { grow: true, h: 32, kind: "primary", onClick: act(view, () => {}) })));
+      {
+        grow: true, h: 32, kind: "primary", disabled: d.busy !== null,
+        onClick: act(view, (_e, cx) => openWorktree(view, cx)),
+      })));
 }
 
 // PR の詳細: 戻る、タイトル、タブ、中身、下部の操作

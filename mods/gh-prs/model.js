@@ -387,7 +387,10 @@ function underPath(p, root) {
 
 export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones, spaces }) {
   const local = isCrossRepository ? forkBranchName(number) : branch;
-  const clone = clones.find((c) => c.remotes.some((r) => r.repo === prRepo));
+  // GitHub の owner/name は大文字小文字を区別しない
+  const want = prRepo.toLowerCase();
+  const matches = (r) => r.repo.toLowerCase() === want;
+  const clone = clones.find((c) => c.remotes.some(matches));
   if (!clone) return { kind: "missing" };
   const wt = clone.worktrees.find((w) => w.branch === local);
   if (wt) {
@@ -395,7 +398,7 @@ export function worktreePlan({ prRepo, number, branch, isCrossRepository, clones
     if (space) return { kind: "goto", spaceId: space.id };
     return { kind: "dialog", space: clone.spaceId, folder: clone.folder, branch: local, fetch: null };
   }
-  const remote = clone.remotes.find((r) => r.repo === prRepo);
+  const remote = clone.remotes.find(matches);
   return {
     kind: "dialog",
     space: clone.spaceId,

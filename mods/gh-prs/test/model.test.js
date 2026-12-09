@@ -36,6 +36,12 @@ import {
   rerunFailedArgs,
   jobLogArgs,
   quote,
+  parseRemote,
+  parseRemotes,
+  parseWorktreeList,
+  fetchArgs,
+  forkBranchName,
+  worktreePlan,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -465,15 +471,6 @@ test("quote", () => {
   assert.equal(quote("a\n"), "> a\n\n");
 });
 
-import {
-  parseRemote,
-  parseRemotes,
-  parseWorktreeList,
-  fetchArgs,
-  forkBranchName,
-  worktreePlan,
-} from "../model.js";
-
 test("parseRemote", () => {
   assert.equal(parseRemote("https://github.com/example-org/widgets"), "example-org/widgets");
   assert.equal(parseRemote("https://github.com/example-org/widgets.git"), "example-org/widgets");
@@ -577,6 +574,14 @@ test("worktreePlan: dialog with fetch when no worktree", () => {
 
 test("worktreePlan: missing when no clone has the repo", () => {
   assert.deepEqual(worktreePlan({ ...planBase, prRepo: "example-org/other" }), { kind: "missing" });
+});
+
+test("worktreePlan: repo match ignores case", () => {
+  const input = { ...planBase, prRepo: "Example-Org/Widgets" };
+  assert.deepEqual(worktreePlan(input), {
+    kind: "dialog", space: "sp-main", folder: "/work/widgets", branch: "feature-x",
+    fetch: ["-C", "/work/widgets", "fetch", "upstream", "pull/12/head:feature-x"],
+  });
 });
 
 test("worktreePlan: fork PR on main does not goto main checkout", () => {

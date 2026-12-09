@@ -621,6 +621,18 @@ export function reviewPosition(line) {
   return null;
 }
 
+// 2 つの行の間を範囲にしたコメントの位置。クリックの順によらず、上の行が start、下の行が end。
+// 同じ行なら 1 行の位置。間に hunk 見出しがある（hunk をまたぐ）か、コメントできない行なら null
+export function rangePosition(lines, a, b) {
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  const end = reviewPosition(lines[to]);
+  const start = reviewPosition(lines[from]);
+  if (!end || !start) return null;
+  if (from === to) return end;
+  if (lines.slice(from, to + 1).some((l) => l.kind === "hunk")) return null;
+  return { ...end, startLine: start.line, startSide: start.side };
+}
+
 export function draftKey(repo, number) {
   return `gh-prs.review.${repo}#${number}`;
 }
@@ -636,7 +648,12 @@ export function outdatedDrafts(drafts, files) {
     }
     positions.set(f.path, set);
   }
-  return new Set(drafts.filter((d) => !positions.get(d.path)?.has(`${d.side}:${d.line}`)).map((d) => d.id));
+  const has = (d) => {
+    const set = positions.get(d.path);
+    return set !== undefined && set.has(`${d.side}:${d.line}`)
+      && (d.startLine === undefined || set.has(`${d.startSide}:${d.startLine}`));
+  };
+  return new Set(drafts.filter((d) => !has(d)).map((d) => d.id));
 }
 
 export function reviewEvents(viewerDidAuthor) {
@@ -656,6 +673,8 @@ export function savedDrafts(saved) {
   const comments = list.filter((c) => c !== null && typeof c === "object"
     && typeof c.id === "string" && typeof c.path === "string" && typeof c.body === "string"
     && Number.isInteger(c.line) && (c.side === "LEFT" || c.side === "RIGHT")
+    && ((c.startLine === undefined && c.startSide === undefined)
+      || (Number.isInteger(c.startLine) && (c.startSide === "LEFT" || c.startSide === "RIGHT")))
     && !seen.has(c.id) && seen.add(c.id));
   return { headRefOid, comments };
 }
@@ -693,7 +712,10 @@ export function newDraftId(now, random) {
 // JSON.stringify で文字列をエスケープしてクエリに埋める（side は enum なのでクォートなし）
 export function submitReviewMutation({ pullRequestId, commitOID, event, body, drafts }) {
   const threads = drafts
-    .map((d) => `{path:${JSON.stringify(d.path)},line:${d.line},side:${d.side},body:${JSON.stringify(d.body)}}`)
+    .map((d) => {
+      const start = d.startLine === undefined ? "" : `startLine:${d.startLine},startSide:${d.startSide},`;
+      return `{path:${JSON.stringify(d.path)},line:${d.line},side:${d.side},${start}body:${JSON.stringify(d.body)}}`;
+    })
     .join(",");
   return {
     query: `mutation($pullRequestId:ID!,$commitOID:GitObjectID,$event:PullRequestReviewEvent!,$body:String){addPullRequestReview(input:{pullRequestId:$pullRequestId,commitOID:$commitOID,event:$event,body:$body,threads:[${threads}]}){pullRequestReview{id}}}`,

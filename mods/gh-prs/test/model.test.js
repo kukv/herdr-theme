@@ -70,6 +70,7 @@ import {
   limitPatch,
   parsePrFiles,
   reviewPosition,
+  rangePosition,
   outdatedDrafts,
   reviewEvents,
   canSubmitReview,
@@ -1236,4 +1237,63 @@ test("dropDrafts removes only the given ids", () => {
   const cs = [{ id: "sent" }, { id: "old" }, { id: "new" }];
   assert.deepEqual(dropDrafts(cs, new Set(["sent", "old"])), [{ id: "new" }]);
   assert.deepEqual(dropDrafts(cs, new Set()), cs);
+});
+
+// --- 複数行の範囲コメント ---
+const RANGE_PATCH = "@@ -1,3 +1,4 @@\n a\n-b\n+c\n+d\n e\n@@ -20,1 +21,1 @@\n-x\n+y";
+
+test("rangePosition: same line is a single-line position", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.deepEqual(rangePosition(ls, 3, 3), { line: 2, side: "RIGHT" });
+});
+
+test("rangePosition: start and end follow line order, whichever was clicked first", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  const want = { line: 3, side: "RIGHT", startLine: 1, startSide: "RIGHT" };
+  assert.deepEqual(rangePosition(ls, 1, 4), want);
+  assert.deepEqual(rangePosition(ls, 4, 1), want);
+});
+
+test("rangePosition: a range may start on a deleted line", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.deepEqual(rangePosition(ls, 2, 3), { line: 2, side: "RIGHT", startLine: 2, startSide: "LEFT" });
+});
+
+test("rangePosition: null across hunks or on a hunk header", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.equal(rangePosition(ls, 1, 7), null);
+  assert.equal(rangePosition(ls, 0, 2), null);
+});
+
+test("savedDrafts keeps ranges only when start is well-formed", () => {
+  const base = { path: "a", line: 3, side: "RIGHT", body: "x" };
+  const { comments } = savedDrafts({ comments: [
+    { ...base, id: "1", startLine: 1, startSide: "RIGHT" },
+    { ...base, id: "2" },
+    { ...base, id: "3", startLine: "1", startSide: "RIGHT" },
+    { ...base, id: "4", startLine: 1 },
+    { ...base, id: "5", startLine: 1, startSide: "UP" },
+  ] });
+  assert.deepEqual(comments.map((c) => c.id), ["1", "2"]);
+});
+
+test("outdatedDrafts checks the start line of a range too", () => {
+  const files = [{ path: "a.js", patch: "@@ -1,2 +1,2 @@\n a\n+b" }];
+  const drafts = [
+    { id: "ok", path: "a.js", line: 2, side: "RIGHT", startLine: 1, startSide: "RIGHT", body: "" },
+    { id: "gone", path: "a.js", line: 2, side: "RIGHT", startLine: 9, startSide: "RIGHT", body: "" },
+  ];
+  assert.deepEqual([...outdatedDrafts(drafts, files)], ["gone"]);
+});
+
+test("submitReviewMutation sends startLine and startSide for ranges", () => {
+  const { query } = submitReviewMutation({
+    pullRequestId: "P", commitOID: "c", event: "COMMENT", body: "",
+    drafts: [
+      { id: "1", path: "a", line: 3, side: "RIGHT", startLine: 1, startSide: "LEFT", body: "r" },
+      { id: "2", path: "a", line: 5, side: "RIGHT", body: "s" },
+    ],
+  });
+  assert.match(query, /\{path:"a",line:3,side:RIGHT,startLine:1,startSide:LEFT,body:"r"\}/);
+  assert.match(query, /\{path:"a",line:5,side:RIGHT,body:"s"\}/);
 });

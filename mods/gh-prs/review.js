@@ -8,7 +8,7 @@ import { button } from "./ui.js";
 import {
   MAX_FILE_LINES, OPEN_BUDGET, REVIEW_HEAD_QUERY, canSubmitReview, collapsedFiles, draftKey, dropDraft, dropDrafts, limitPatch, newDraftId,
   nextSavedDrafts, numberedPatchLines, outdatedDrafts, parsePrFiles, parseReviewHead, prFilesArgs, putDraft,
-  reviewEvents, reviewPosition, savedDrafts, splitRepo, submitReviewMutation, tintBg,
+  rangePosition, reviewEvents, reviewPosition, savedDrafts, splitRepo, submitReviewMutation, tintBg,
 } from "./model.js";
 
 const FILES_TIMEOUT = 60000;
@@ -112,9 +112,11 @@ function saveDrafts(view, change) {
   r.submitted = false;
 }
 
-function openCompose(view, pos, draft, cx) {
+// pos は行の位置（範囲なら startLine / startSide も）。from / to は選んだ行の番号（ファイルの diff の中の位置）で、
+// Shift クリックで範囲を広げるときの起点と、選択中の色に使う。編集で開いたときは null
+function openCompose(view, pos, draft, cx, from = null, to = from) {
   const r = view.review;
-  r.compose = { ...pos, id: draft?.id ?? null };
+  r.compose = { ...pos, id: draft?.id ?? null, from, to };
   r.confirm = false;
   view.lineBox.set_value(draft?.body ?? "");
   view.lineBox.focus();
@@ -133,6 +135,7 @@ function addComment(view, cx) {
   const body = view.lineBox.value();
   if (!c || body.trim() === "") return;
   const draft = { id: c.id ?? newDraftId(Date.now(), Math.random()), path: c.path, line: c.line, side: c.side, body };
+  if (c.startLine !== undefined) Object.assign(draft, { startLine: c.startLine, startSide: c.startSide });
   saveDrafts(view, (comments) => putDraft(comments, draft));
   closeCompose(view, cx);
 }
@@ -142,6 +145,27 @@ function deleteDraft(view, id, cx) {
   saveDrafts(view, (comments) => dropDraft(comments, id));
   if (r.compose?.id === id) closeCompose(view, cx);
   cx.notify();
+}
+
+function draftPos(d) {
+  const p = { path: d.path, line: d.line, side: d.side };
+  return d.startLine === undefined ? p : { ...p, startLine: d.startLine, startSide: d.startSide };
+}
+
+// 行のクリック。Shift を押しながらなら、開いている入力欄（新しいコメント）の起点からその行までを範囲にする。
+// 範囲にできない（別のファイル、hunk をまたぐ）ときや Shift なしは、その行だけを選び直す
+function clickLine(view, f, lines, i, cx, e) {
+  const r = view.review;
+  const c = r.compose;
+  if (e?.modifiers?.shift && c !== null && c.id === null && c.path === f.path && c.from !== null) {
+    const pos = rangePosition(lines, c.from, i);
+    if (pos) {
+      r.compose = { path: f.path, ...pos, id: null, from: c.from, to: i };
+      cx.notify();
+      return;
+    }
+  }
+  openCompose(view, { path: f.path, ...reviewPosition(lines[i]) }, null, cx, i);
 }
 
 function samePos(a, b) {
@@ -182,13 +206,14 @@ function draftItem(view, d, outdated) {
     .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
       .child(svg("mods/gh-prs/comment.svg").flex_none().size(12))
       .child(div().child("Pending"))
+      .when(d.startLine !== undefined, (el) => el.child(div().child(`Lines ${d.startLine}–${d.line}`)))
       .when(outdated, (el) => el
         .child(div().px(5).rounded(4).bg(tintBg(t.ansi3, 0.15)).text_color(t.ansi3).child("outdated"))
         .child(div().font_family(String(settings().font_family)).child(`${d.path}:${d.line}`)))
       .child(div().flex_1())
       .when(!outdated && view.review.head.state === "OPEN", (el) => el.child(button(`gh-prs-review-edit-${d.id}`, "Edit", {
         kind: "ghost", h: 22, px: 6, rounded: 5,
-        onClick: (_e, cx) => openCompose(view, { path: d.path, line: d.line, side: d.side }, d, cx),
+        onClick: (_e, cx) => openCompose(view, draftPos(d), d, cx),
       })))
       .child(button(`gh-prs-review-delete-${d.id}`, "Delete", {
         kind: "ghost", h: 22, px: 6, rounded: 5, onClick: (_e, cx) => deleteDraft(view, d.id, cx),
@@ -216,7 +241,7 @@ function rowExtra(view, f) {
     const p = reviewPosition(l);
     if (!p) return null;
     const pos = { path: f.path, ...p };
-    const here = r.drafts.filter((d) => samePos(d, pos) && !r.outdated.has(d.id));
+    const here = r.drafts.filter((d) => d.path === pos.path && d.line === pos.line && d.side === pos.side && !r.outdated.has(d.id));
     const c = r.compose;
     const composing = c !== null && samePos(c, pos);
     if (here.length === 0 && !composing) return null;
@@ -231,6 +256,10 @@ function fileCard(view, f, i) {
   const r = view.review;
   const open = !r.collapsed.has(i);
   const stale = r.drafts.filter((d) => d.path === f.path && r.outdated.has(d.id));
+  const patch = limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES);
+  // 入力欄で選んでいる行の範囲（このファイルのとき）
+  const c = r.compose;
+  const sel = c !== null && c.path === f.path && c.from !== null ? [Math.min(c.from, c.to), Math.max(c.from, c.to)] : null;
   return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
     .child(fileCardHeader({
       id: `gh-prs-review-file-${i}`, file: f, open,
@@ -246,13 +275,14 @@ function fileCard(view, f, i) {
         ? div().px(12).py(8).text_size(12).text_color(t.muted).child("Can't comment on this file here.")
         : renderPatch({
           id: `gh-prs-review-patch-${i}`,
-          ...limitPatch(numberedPatchLines(f.patch), MAX_FILE_LINES),
+          ...patch,
           moreUrl: `${r.head.url}/files`,
           rowExtra: rowExtra(view, f),
           // 閉じた PR には送れないので、行のクリックでコメント欄を開かない
           onLineClick: r.head.state === "OPEN"
-            ? (l, _i, cx) => openCompose(view, { path: f.path, ...reviewPosition(l) }, null, cx)
+            ? (_l, li, cx, e) => clickLine(view, f, patch.lines, li, cx, e)
             : undefined,
+          selected: (li) => sel !== null && li >= sel[0] && li <= sel[1],
         })));
 }
 

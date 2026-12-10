@@ -36,13 +36,16 @@ test("spaceMark: letters なら頭文字（大文字）か先頭の絵文字", (
 
 const space = (id, folder, tabs, machine = null) => ({ id, folder, machine, tabs: tabs.map((t) => ({ id: t })) });
 
-test("gitFolder: folder、無ければ先頭のターミナルの cwd、リモートは null", () => {
+test("gitFolder: 先頭のタブの先頭のターミナルの今の cwd、無ければ folder、リモートは null", () => {
   const panes = [
     { pane: "p0", terminal: null, tab: "t1", cwd: null },
+    { pane: "p2", terminal: "a2", tab: "t2", cwd: "/src/gizmos" },
     { pane: "p1", terminal: "a1", tab: "t1", cwd: "/src/widgets" },
   ];
-  assert.equal(gitFolder(space("s1", "/src/gadgets", ["t1"]), panes), "/src/gadgets");
-  assert.equal(gitFolder(space("s1", "", ["t1"]), panes), "/src/widgets");
+  // folder はスペースを作ったときのフォルダで古いことがあるので、ターミナルの今の cwd を先に見る。
+  assert.equal(gitFolder(space("s1", "/src/gadgets", ["t1", "t2"]), panes), "/src/widgets");
+  assert.equal(gitFolder(space("s1", "", ["t2", "t1"]), panes), "/src/gizmos");
+  assert.equal(gitFolder(space("s1", "/src/gadgets", ["t9"]), panes), "/src/gadgets");
   assert.equal(gitFolder(space("s1", "", ["t9"]), panes), null);
   assert.equal(gitFolder(space("s1", "/src/gadgets", ["t1"], "build-box"), panes), null);
 });

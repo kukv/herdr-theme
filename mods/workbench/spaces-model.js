@@ -23,12 +23,15 @@ export function spaceMark(space, colors, letters) {
   return { color, letter: first ? first.toUpperCase() : null };
 }
 
-// git を走らせるフォルダ。folder、無ければ先頭のターミナルの cwd。別のマシンのスペースは見ない。
+// git を走らせるフォルダ。先頭のタブから順に見て最初のターミナルの今の cwd、無ければ folder。
+// folder はスペースを作ったときのフォルダで、今の作業場所と違うことがある。別のマシンのスペースは見ない。
 export function gitFolder(space, panes) {
   if (space.machine !== null && space.machine !== undefined) return null;
-  if (space.folder) return space.folder;
-  const tabs = new Set(space.tabs.map((t) => t.id));
-  return panes.find((p) => p.terminal !== null && tabs.has(p.tab) && p.cwd)?.cwd ?? null;
+  for (const tab of space.tabs) {
+    const cwd = panes.find((p) => p.terminal !== null && p.tab === tab.id && p.cwd)?.cwd;
+    if (cwd) return cwd;
+  }
+  return space.folder || null;
 }
 
 // 取り直しの判定に使う今の様子: スペースの並びとフォルダ、working のタブとエージェント。

@@ -34,6 +34,21 @@ test("parseGitInfo: --git-common-dir が相対なら toplevel の名前", () => 
   assert.equal(parseGitInfo([ok("/src/widgets\n../.git\nmain\n"), ok("0\t0\n")]).repo, "widgets");
 });
 
+test("parseGitInfo: submodule は modules の下の最後の名前", () => {
+  const r = parseGitInfo([ok("/src/app/vendor/widgets\n/src/app/.git/modules/vendor/widgets\nmain\n"), ok("0\t0\n")]);
+  assert.equal(r.repo, "widgets");
+});
+
+test("parseGitInfo: bare リポジトリの worktree は末尾の .git を外す", () => {
+  const r = parseGitInfo([ok("/src/wt/feature\n/src/widgets.git\nfeature\n"), ok("0\t0\n")]);
+  assert.equal(r.repo, "widgets");
+});
+
+test("parseGitInfo: detached HEAD はブランチを出さない", () => {
+  const r = parseGitInfo([ok("/src/widgets\n.git\nHEAD\n"), fail("fatal: HEAD does not point to a branch")]);
+  assert.deepEqual(r, { repo: "widgets", branch: "", ahead: 0, behind: 0 });
+});
+
 test("makeGit は偽の exec で git を cwd 付きで呼ぶ", async () => {
   const calls = [];
   const exec = async (cmd, args, opts) => {

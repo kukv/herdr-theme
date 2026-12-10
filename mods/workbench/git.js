@@ -13,14 +13,26 @@ export function gitArgs(_folder) {
 const baseName = (path) => path.split(/[\\/]+/).filter(Boolean).pop() ?? "";
 const isAbsolute = (path) => /^([\\/]|[A-Za-z]:)/.test(path);
 
-// results は gitArgs の順の ExecResult。--git-common-dir の親の名前をリポジトリ名にする（worktree でも元の名前）。
+// --git-common-dir からリポジトリ名を出す。.git ならその親の名前（worktree でも元の名前）。
+// submodule（.git/modules/<name>）と bare リポジトリ（widgets.git）はその最後の名前で、末尾の .git は外す。
+function repoName(common, top) {
+  const parts = common.split(/[\\/]+/).filter(Boolean);
+  if (!isAbsolute(common) && !parts.includes("modules")) return baseName(top);
+  const last = parts.pop() ?? "";
+  const name = last === ".git" ? (parts.pop() ?? "") : last;
+  return name.replace(/\.git$/, "") || baseName(top);
+}
+
+// results は gitArgs の順の ExecResult。
 // --git-common-dir はチェックアウト元の中では cwd からの相対（.git、../.git）なので、そのときは toplevel の名前。
+// detached HEAD（--abbrev-ref が HEAD）はブランチ無しとして扱う。
 export function parseGitInfo(results) {
   const [head, counts] = results;
   if (!head || head.code !== 0) return null;
-  const [top = "", common = "", branch = ""] = head.stdout.split("\n").map((s) => s.trim());
+  const [top = "", common = "", ref = ""] = head.stdout.split("\n").map((s) => s.trim());
   if (!top) return null;
-  const repo = isAbsolute(common) ? baseName(common.replace(/[\\/]+[^\\/]+[\\/]*$/, "")) : baseName(top);
+  const repo = repoName(common, top);
+  const branch = ref === "HEAD" ? "" : ref;
   let ahead = 0;
   let behind = 0;
   if (counts && counts.code === 0) {

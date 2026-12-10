@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { findNode, panelState, toggleCommands } from "../model.js";
+
+const layout = (hidden, active) => ({
+  id: "root",
+  children: [{ id: "sidebar", hidden, children: [{ id: "sidebar-body", active, children: [] }] }],
+});
+
+test("閉じているときは選んで開く", () => {
+  assert.deepEqual(toggleCommands(layout(true, "spaces"), "gh-prs"), [
+    ["layout.select", { stack: "sidebar-body", child: "gh-prs" }],
+    ["layout.show", { id: "sidebar" }],
+  ]);
+});
+
+test("開いていて同じビューなら閉じる", () => {
+  assert.deepEqual(toggleCommands(layout(false, "gh-prs"), "gh-prs"), [
+    ["layout.hide", { id: "sidebar" }],
+  ]);
+});
+
+test("開いていて別のビューなら切り替える", () => {
+  assert.deepEqual(toggleCommands(layout(false, "spaces"), "agents"), [
+    ["layout.select", { stack: "sidebar-body", child: "agents" }],
+    ["layout.show", { id: "sidebar" }],
+  ]);
+});
+
+test("sidebar が無いレイアウトでは何もしない", () => {
+  assert.deepEqual(toggleCommands({ id: "root", children: [] }, "spaces"), []);
+});
+
+test("panelState", () => {
+  assert.deepEqual(panelState(layout(false, "agents")), { open: true, active: "agents", present: true });
+  assert.deepEqual(panelState(layout(true, "agents")), { open: false, active: "agents", present: true });
+  assert.deepEqual(panelState({ id: "root", children: [] }), { open: false, active: null, present: false });
+});
+
+test("findNode", () => {
+  const tree = layout(false, "spaces");
+  assert.equal(findNode(tree, "sidebar-body").active, "spaces");
+  assert.equal(findNode(tree, "nope"), null);
+  assert.equal(findNode(null, "sidebar"), null);
+});

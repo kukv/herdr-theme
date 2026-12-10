@@ -28,3 +28,20 @@ export function toggleCommands(tree, view) {
     ["layout.show", { id: "sidebar" }],
   ];
 }
+
+// Pull requests のバッジ。1 以上の整数のときだけ文字列を返す。
+export function prBadge(count) {
+  return Number.isInteger(count) && count >= 1 ? String(count) : null;
+}
+
+// Agents の点。blocked のエージェントが 1 つ以上いるとき。
+export function agentsDot(agents) {
+  return agents.some((a) => a.status === "blocked");
+}
+
+// machines メニューで name を選んだときの命令。そのマシンのスペースがあれば選び、無ければ作る。
+// name === null は This computer（space.new では空文字で指す）。
+export function machineCommand(spaces, name) {
+  const found = spaces.find((s) => s.machine === name);
+  return found ? ["space.select", { id: found.id }] : ["space.new", { machine: name ?? "" }];
+}

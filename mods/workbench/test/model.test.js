@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findNode, panelState, toggleCommands } from "../model.js";
+import { agentsDot, findNode, machineCommand, panelState, prBadge, toggleCommands } from "../model.js";
 
 const layout = (hidden, active) => ({
   id: "root",
@@ -47,4 +47,28 @@ test("findNode", () => {
   assert.equal(findNode(tree, "sidebar-body").active, "spaces");
   assert.equal(findNode(tree, "nope"), null);
   assert.equal(findNode(null, "sidebar"), null);
+});
+
+test("prBadge", () => {
+  assert.equal(prBadge(3), "3");
+  assert.equal(prBadge(0), null);
+  assert.equal(prBadge(null), null);
+  assert.equal(prBadge(undefined), null);
+});
+
+test("agentsDot は blocked がいるときだけ", () => {
+  assert.equal(agentsDot([{ status: "working" }, { status: "done" }]), false);
+  assert.equal(agentsDot([{ status: "idle" }, { status: "blocked" }]), true);
+  assert.equal(agentsDot([]), false);
+});
+
+test("machineCommand は、そのマシンのスペースがあれば選び、無ければ作る", () => {
+  const spaces = [
+    { id: "s1", machine: null },
+    { id: "s2", machine: "dev-box" },
+  ];
+  assert.deepEqual(machineCommand(spaces, "dev-box"), ["space.select", { id: "s2" }]);
+  assert.deepEqual(machineCommand(spaces, null), ["space.select", { id: "s1" }]);
+  assert.deepEqual(machineCommand(spaces, "other"), ["space.new", { machine: "other" }]);
+  assert.deepEqual(machineCommand([], null), ["space.new", { machine: "" }]);
 });

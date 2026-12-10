@@ -1,9 +1,10 @@
 import { View, div } from "gpui-kit";
 import { props } from "herdr";
+import { renderMachinesMenu, renderRail } from "./rail.js";
 
 // role（top / rail / spaces / agents）と menu（machines / space）ごとの描画は、各ファイルが増えたらここに足す。
-const ROLES = {};
-const MENUS = {};
+const ROLES = { rail: renderRail };
+const MENUS = { machines: renderMachinesMenu };
 
 const pick = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null);
 

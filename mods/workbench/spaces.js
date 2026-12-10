@@ -138,10 +138,14 @@ export function renderSpaces(view, cx) {
 }
 
 // スペースのメニュー（右クリックで開く popup）。名前の入力欄は init で作る。
+// 名付けていないスペースは Herdr の名前を placeholder にだけ出す（そのまま Enter で名前を固定しないため。空は Herdr の名前に戻す）。
 export function initSpaceMenu(view) {
   const id = props().space;
   const space = spaces().find((s) => s.id === id);
-  view.renameBox = InputState.new({ placeholder: "Space name", value: space?.name ?? "" });
+  view.renameBox = InputState.new({
+    placeholder: space?.name || "Space name",
+    value: space?.named ? space.name : "",
+  });
   view.renameBox.on("submit", () => {
     run("space.rename", { id, name: view.renameBox.value() });
     closeOverlay(props().overlay);

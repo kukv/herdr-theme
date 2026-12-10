@@ -18,6 +18,17 @@ export function panelState(tree) {
   return { open: !sidebar.hidden, active: body?.active ?? null, present: true };
 }
 
+// 上の帯でタブの列が始まる x。左パネルが開いていれば、その右端（メインの左端）にそろえる。
+// 信号機（76）と検索ボックス（210）と間（8）より左には来ない。
+export const SEARCH_END = 76 + 210 + 8;
+
+export function tabsStart(tree) {
+  const px = (node) => (typeof node?.size?.px === "number" ? node.size.px : 0);
+  const sidebar = findNode(tree, "sidebar");
+  if (!sidebar || sidebar.hidden) return SEARCH_END;
+  return Math.max(SEARCH_END, px(findNode(tree, "toolbar")) + px(sidebar));
+}
+
 // ビュー view のボタンを押したときに実行する命令列。
 export function toggleCommands(tree, view) {
   const { open, active, present } = panelState(tree);

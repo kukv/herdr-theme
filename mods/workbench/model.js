@@ -22,6 +22,8 @@ export function panelState(tree) {
 export function toggleCommands(tree, view) {
   const { open, active, present } = panelState(tree);
   if (!present) return [];
+  const body = findNode(findNode(tree, "sidebar"), "sidebar-body");
+  if (!body?.children?.some((c) => c?.id === view)) return [];
   if (open && active === view) return [["layout.hide", { id: "sidebar" }]];
   return [
     ["layout.select", { stack: "sidebar-body", child: view }],
@@ -32,6 +34,12 @@ export function toggleCommands(tree, view) {
 // Pull requests のバッジ。1 以上の整数のときだけ文字列を返す。
 export function prBadge(count) {
   return Number.isInteger(count) && count >= 1 ? String(count) : null;
+}
+
+// gh の Review requested の件数（gh.graphql の結果）。ok で件数が数のときだけ件数、それ以外は null（バッジを消す）。
+export function reviewCount(r) {
+  const count = r?.data?.search?.issueCount;
+  return r?.state === "ok" && typeof count === "number" ? count : null;
 }
 
 // Agents の点。blocked のエージェントが 1 つ以上いるとき。

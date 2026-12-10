@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  agentsDot, dropMove, findNode, formatShortcut, machineCommand, panelState, prBadge, toggleCommands,
+  agentsDot, dropMove, findNode, formatShortcut, machineCommand, panelState, prBadge, reviewCount, toggleCommands,
 } from "../model.js";
 
 const layout = (hidden, active) => ({
   id: "root",
-  children: [{ id: "sidebar", hidden, children: [{ id: "sidebar-body", active, children: [] }] }],
+  children: [{
+    id: "sidebar", hidden,
+    children: [{ id: "sidebar-body", active, children: ["spaces", "agents", "gh-prs"].map((id) => ({ id })) }],
+  }],
 });
 
 test("閉じているときは選んで開く", () => {
@@ -31,6 +34,20 @@ test("開いていて別のビューなら切り替える", () => {
 
 test("sidebar が無いレイアウトでは何もしない", () => {
   assert.deepEqual(toggleCommands({ id: "root", children: [] }, "spaces"), []);
+});
+
+test("sidebar-body が無いか、そのビューの子が無ければ何もしない", () => {
+  const noBody = { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] };
+  assert.deepEqual(toggleCommands(noBody, "spaces"), []);
+  assert.deepEqual(toggleCommands(layout(true, "spaces"), "gh-issues"), []);
+});
+
+test("reviewCount: ok で件数が数のときだけ件数、それ以外は null", () => {
+  assert.equal(reviewCount({ state: "ok", data: { search: { issueCount: 12 } } }), 12);
+  assert.equal(reviewCount({ state: "ok", data: { search: { issueCount: 0 } } }), 0);
+  assert.equal(reviewCount({ state: "ok", data: {} }), null);
+  assert.equal(reviewCount({ state: "auth", stdout: "", message: "gh auth login" }), null);
+  assert.equal(reviewCount({ state: "not-found", stdout: "", message: "" }), null);
 });
 
 test("panelState", () => {

@@ -1,9 +1,14 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import {
-  agents, closeOverlay, layout, machines, openOverlay, props, run, shared, spaces, theme, updates,
+  agents, checking, closeOverlay, exec, home, layout, machines, openOverlay, props, run, setShared, shared,
+  spaces, theme, updates, window,
 } from "herdr";
-import { agentsDot, machineCommand, panelState, prBadge, toggleCommands } from "./model.js";
+import { makeGh } from "./gh.js";
+import { COUNT_QUERY, searchQuery } from "./gh-model.js";
+import { agentsDot, machineCommand, panelState, prBadge, reviewCount, toggleCommands } from "./model.js";
+
+const COUNT_INTERVAL = 300_000;
 
 const VIEWS = [
   { view: "spaces", label: "Spaces", icon: "spaces.svg" },
@@ -13,15 +18,33 @@ const VIEWS = [
   { view: "gh-issues", label: "Issues", icon: "issue.svg" },
 ];
 
+// Pull requests のバッジの件数を自分で取り直す。gh-prs のブロックは最初に見えるまで動かないので、起動直後から 5 分ごとに。
+// gh が失敗を返したら null にしてバッジを消し、例外（再読み込みでの中断など）のときは何も書かない。
+export function initRail(_view, cx) {
+  if (checking()) return;
+  const gh = makeGh({ exec, home: home() });
+  const fetchCount = (cx) => {
+    if (window()?.visible === false) return;
+    cx.spawn(async () => {
+      try {
+        const r = await gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me", shared("gh.exclude")) });
+        setShared("gh-prs.reviewCount", reviewCount(r));
+      } catch {}
+    });
+  };
+  fetchCount(cx);
+  cx.timer.every(COUNT_INTERVAL, fetchCount);}
+
 const icon = (file, color) => svg(`mods/workbench/${file}`).size(18).text_color(color);
 
 // 右上に重ねる小さな印。count があれば件数の丸バッジ、無ければ点。
+// 件数のバッジはアイコンに重ならないよう、ボタンの右上の角の外へ寄せる。
 function mark(t, count) {
-  const m = div().absolute().top(2).right(2).rounded(8).bg(count ? t.ansi3 : t.blocked);
+  const m = div().absolute().rounded(8).bg(count ? t.ansi3 : t.blocked);
   return count
-    ? m.min_w(14).h(14).px(3).flex().items_center().justify_center().text_size(10)
+    ? m.top(-2).right(-4).min_w(15).h(15).px(3).flex().items_center().justify_center().text_size(10)
         .text_color(t.background).child(count)
-    : m.size(7);
+    : m.top(2).right(2).size(7);
 }
 
 function button(id, label, file, { t, selected = false, badge = null, dot = false, on_click }) {
@@ -37,7 +60,19 @@ function button(id, label, file, { t, selected = false, badge = null, dot = fals
     .when(badge === null && dot, (el) => el.child(mark(t, null)));
 }
 
-export function renderRail(_view, _cx) {
+// Machines のメニューの高さ。余白 6×2、行 28 と間 2、区切り 1 と上下 4、枠 2。
+const machinesMenuHeight = (n) => 12 + (n + 2) * 30 + 9 + 2;
+
+// Machines のメニューを、押したボタンの右に、下端をボタンの下端に揃えて開く。押した位置が分からなければ既定（ポインタ）。
+function openMachinesMenu(bounds) {
+  const height = machinesMenuHeight(machines().length);
+  const at = bounds
+    ? { x: bounds.x + bounds.width + 8, y: Math.max(0, bounds.y + bounds.height - height) }
+    : undefined;
+  openOverlay({ mod: "workbench", kind: "popup", width: 240, height, at, props: { menu: "machines" } });
+}
+
+export function renderRail(view, _cx) {
   const t = theme();
   const { open, active } = panelState(layout());
   const top = v_flex().flex_none().items_center().gap(4);
@@ -60,9 +95,9 @@ export function renderRail(_view, _cx) {
   const bottom = v_flex().flex_none().items_center().gap(4)
     .child(button("rail-machines", "Machines", "monitor.svg", {
       t,
-      on_click: () => openOverlay({
-        mod: "workbench", kind: "popup", width: 240, props: { menu: "machines" },
-      }),
+      on_click: () => openMachinesMenu(view.machinesBounds),
+    }).on_mouse_down("left", (e) => {
+      view.machinesBounds = e.bounds ?? null;
     }))
     .child(button("rail-settings", "Settings", "settings.svg", {
       t,

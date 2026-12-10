@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { props } from "herdr";
-import { renderMachinesMenu, renderRail } from "./rail.js";
+import { initRail, renderMachinesMenu, renderRail } from "./rail.js";
 import { initAgents, renderAgents } from "./agents.js";
 import { initSpaceMenu, initSpaces, renderSpaceMenu, renderSpaces } from "./spaces.js";
 import { initTop, renderTop } from "./tabs.js";
@@ -16,6 +16,7 @@ export default class Workbench extends View {
     const p = props();
     if (p?.menu === "space") initSpaceMenu(this);
     else if (!p?.menu && p?.role === "top") initTop(this);
+    else if (!p?.menu && p?.role === "rail") initRail(this, cx);
     else if (!p?.menu && p?.role === "spaces") initSpaces(this, cx);
     else if (!p?.menu && p?.role === "agents") initAgents(this, cx);
   }

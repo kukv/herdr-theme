@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  activeRow, addFolder, cleanFolders, dropFolder, dropSpace, folderOrder, gitFolder, gitTail, gitWatch, needsRefresh,
+  activeRow, addFolder, cleanFolders, displayName, dropFolder, dropSpace, folderOrder, gitFolder, gitTail, gitWatch, needsRefresh,
   folderRenameField, orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
 } from "../spaces-model.js";
 
@@ -204,4 +204,13 @@ test("addFolder / patchFolder / removeFolder", () => {
   assert.deepEqual(f, [{ id: "f1", name: "Folder", color: null, collapsed: false, spaces: [] }]);
   assert.equal(patchFolder(f, "f1", { collapsed: true })[0].collapsed, true);
   assert.deepEqual(removeFolder(f, "f1"), []);
+});
+
+test("displayName: 名前を付けたスペースはその名前、それ以外は作ったときのディレクトリ名", () => {
+  const home = "/Users/me";
+  assert.equal(displayName({ name: "mine", named: true, folder: "/Users/me/dev/app" }, home), "mine");
+  assert.equal(displayName({ name: "worktree-x", named: false, folder: "/Users/me/dev/app" }, home), "app");
+  assert.equal(displayName({ name: "x", named: false, folder: "/Users/me/dev/app/" }, home), "app");
+  assert.equal(displayName({ name: "x", named: false, folder: "/Users/me" }, home), "~");
+  assert.equal(displayName({ name: "x", named: false, folder: "" }, home), "~");
 });

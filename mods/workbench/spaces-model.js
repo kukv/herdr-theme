@@ -3,6 +3,15 @@
 const DEFAULT_COLOR = "accent";
 const QUIET_BRANCHES = new Set(["main", "master"]);
 
+// 一覧に出すスペースの名前。名前を付けていなければ、作ったときのディレクトリ名（ホームか空なら ~）。
+// Herdr の名前はターミナルの今の場所に付いていくので、worktree に移ると worktree 名になってしまうため。
+export function displayName(space, home) {
+  if (space.named) return space.name;
+  const folder = (space.folder ?? "").replace(/\/+$/, "");
+  if (folder === "" || folder === home.replace(/\/+$/, "")) return "~";
+  return folder.slice(folder.lastIndexOf("/") + 1);
+}
+
 // 行の右に出す git の情報。スペース名で分かるものと main / master は省く。
 export function gitTail(spaceName, info) {
   if (!info) return "";

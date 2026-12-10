@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
 import { Input, InputState, ScrollHandle, h_flex, v_flex } from "gpui-base";
 import {
-  agents, checking, closeOverlay, exec, layoutOptions, openOverlay, panes, props, run, setShared, shared,
+  agents, checking, closeOverlay, exec, home, layoutOptions, openOverlay, panes, props, run, setShared, shared,
   spaces, theme, window,
 } from "herdr";
 import { makeGit } from "./git.js";
 import {
-  activeRow, addFolder, cleanFolders, dropFolder, dropSpace, folderOrder, folderRenameField, gitFolder, gitTail,
+  activeRow, addFolder, cleanFolders, displayName, dropFolder, dropSpace, folderOrder, folderRenameField, gitFolder, gitTail,
   gitWatch, needsRefresh, orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
 } from "./spaces-model.js";
 
@@ -191,7 +191,9 @@ export function renderSpaces(view, cx) {
     view.pressed = null;
   };
   const style = { colors: shared("space.colors"), letters: layoutOptions().space_marks === "letter", t };
-  const visible = visibleRows(list, currentFolders());
+  // 名前は作ったときのディレクトリ名で出す（displayName）。
+  const shownList = list.map((s) => ({ ...s, name: displayName(s, home()) }));
+  const visible = visibleRows(shownList, currentFolders());
   const rows = v_flex().id("spaces-list").flex_1().min_h(0).px(6).pb(6).gap(1)
     .overflow_y_scroll().track_scroll(view.spaceScroll)
     .on_mouse_down("left", forget)
@@ -224,7 +226,7 @@ export function initSpaceMenu(view) {
   const id = props().space;
   const space = spaces().find((s) => s.id === id);
   view.renameBox = InputState.new({
-    placeholder: space?.name || "Space name",
+    placeholder: (space && displayName(space, home())) || "Space name",
     value: space?.named ? space.name : "",
   });
   view.renameBox.on("submit", () => {

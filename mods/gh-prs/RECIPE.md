@@ -32,4 +32,4 @@ id が `sidebar-body` の stack の `children` に、次の block を足しま�
 
 ## 補足
 
-Review requested の件数は、パネルの mod インスタンスが 5 分ごとに取り、shared の `gh-prs.reviewCount` に書きます。block がレイアウトにある間は、パネルが閉じていてもインスタンスは動き続けるので、左ツールバーのバッジは更新されます。
+Review requested の件数は、パネルの mod インスタンスが 5 分ごとに取り、shared の `gh-prs.reviewCount` に書きます。インスタンスはパネルが最初に表示されたときに始まるので、起動してから一度も開いていない間は取りません。そのため workbench の左ツールバーも、起動直後から 5 分ごとに同じ検索で件数を取って同じキーに書きます。

@@ -6,7 +6,7 @@ GitHub の Pull Request を、herdr の左パネルで扱う mod です。デー
 
 - 一覧: Created / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
 - 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
-- バッジ: Review requested の件数を shared の `gh-prs.reviewCount` に書きます。左ツールバーのボタンが読んで表示します。パネルが閉じていても 5 分ごとに更新します。
+- バッジ: Review requested の件数を shared の `gh-prs.reviewCount` に書きます。左ツールバーのボタンが読んで表示します。このパネルは最初に表示されてから 5 分ごとに更新し、まだ開いていない間は workbench の左ツールバーが同じ検索で件数を取ります。
 - 詳細は Overview / Commits / Checks の 3 画面です。
   - Overview: メタ情報、本文、会話、レビュースレッド、コメント入力。
   - マージ: リポジトリが許可している方式から選べます。`--admin` は権限があるときだけ使えます。
@@ -27,6 +27,8 @@ GitHub の Pull Request を、herdr の左パネルで扱う mod です。デー
 ## 注意
 
 merge、close、コメント、返信、resolve、再実行、レビューの送信は、実際の GitHub のデータに書き込みます。Merge、Close、Submit review、Discard review は、2 回目のクリックで確定します。
+
+古い版の標準レイアウトは、共有の `workspace.panels` にまだ `gh-prs` を並べていることがあります。そこでの × は、今は左パネル（`sidebar`）を隠します。
 
 ## こちらで決めたこと（マージ後の取り直し・ツリー）
 

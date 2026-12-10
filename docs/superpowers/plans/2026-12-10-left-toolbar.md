@@ -8,7 +8,7 @@
 
 **Tech Stack:** gpui-kit JavaScript（herdr-app 内蔵）、git CLI（`exec` 経由）、Node の `node --test`
 
-**Spec:** `docs/superpowers/specs/2026-12-10-left-toolbar-design.md`（見た目の正はモック https://claude.ai/artifact/Bq4N4ctJMQzW1p4ZFZcDy8 。モックと違えば、spec に書いた決定以外は不具合）
+**Spec:** `docs/superpowers/specs/2026-12-10-left-toolbar-design.md`（見た目の正はユーザーが承認したモック（claude.ai の非公開 Artifact）。モックと違えば、spec に書いた決定以外は不具合）
 
 ## Global Constraints
 

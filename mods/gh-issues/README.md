@@ -14,6 +14,8 @@ GitHub の Issue を、herdr の左パネルで扱う mod です。データは 
 
 close とコメントは、実際の GitHub のデータに書き込みます。Close は、2 回目のクリックで確定します。
 
+古い版の標準レイアウトは、共有の `workspace.panels` にまだ `gh-issues` を並べていることがあります。そこでの × は、今は左パネル（`sidebar`）を隠します。
+
 ## 必要なもの
 
 - `gh` CLI。`gh auth login` でログイン済みであること。

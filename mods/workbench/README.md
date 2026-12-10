@@ -5,7 +5,7 @@ herdr のウィンドウに、上端の帯、左端のツールバー、Spaces /
 ## 機能
 
 - 上端の帯（`role: "top"`）: 信号機ボタン用の空き、Search or run（`app.palette`）、今のスペースのタブ（選択・閉じる・ダブルクリックで名前変更・ドラッグで並べ替え・右クリックで標準の `menu`）、「+」（標準の `new-menu`）、右端に Files / Changes。
-- 左ツールバー（`role: "rail"`）: Spaces / Agents /（区切り線）/ Pull requests / Issues と、下にマシン切り替えと設定。Pull requests には `gh-prs` が書く件数のバッジ、Agents には blocked のエージェントがいるときの点、設定には更新があるときの点を出します。
+- 左ツールバー（`role: "rail"`）: Spaces / Agents /（区切り線）/ Pull requests / Issues と、下にマシン切り替えと設定。Pull requests には Review requested の件数のバッジ（`gh-prs.reviewCount`。ツールバー自身も起動直後から 5 分ごとに `gh` で取ります）、Agents には blocked のエージェントがいるときの点、設定には更新があるときの点を出します。
 - Spaces 一覧（`role: "spaces"`）: スペースの色の四角、名前、git の情報（リポジトリ名・ブランチ・↑ahead ↓behind）。クリックで選択、ドラッグで並べ替え、右クリックで名前・色・閉じるのメニュー、見出しの「+」で新しいスペース。
 - Agents 一覧（`role: "agents"`）: スペースごと / 優先度順に並べたエージェント。クリックでそのペインへ移動。
 - 左パネルの開閉: 選んでいないビューのボタンはそのビューでパネルを開き、選んでいるビューのボタンはパネルを閉じます。パネルで何を開いているかは全スペース共通で、スペースを切り替えても変わりません。`cmd-b`（`layout.toggle:sidebar`）でも開閉できます。

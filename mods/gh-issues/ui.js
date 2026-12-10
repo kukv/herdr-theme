@@ -1,7 +1,9 @@
 import { div, svg } from "gpui-kit";
 import { Input, h_flex, v_flex } from "gpui-base";
-import { run, theme } from "herdr";
-import { matchRepos, repoCounts, repoOptions, tintBg, updatedLabel } from "./model.js";
+import { panes, run, spaces, theme } from "herdr";
+import {
+  detailTabName, detailTabProps, findDetailTab, matchRepos, repoCounts, repoOptions, tintBg, updatedLabel,
+} from "./model.js";
 
 // タブの件数のタグ (角丸 4 の四角)
 export function countTag(text, active) {
@@ -130,4 +132,16 @@ export function repoPopover(view, mod) {
     .child(v_flex().id(`${mod}-repo-options`).when(tall, (el) => el.h(320)).overflow_y_scrollbar().p(4)
       .child(menuItem(view, mod, "All repositories", null, ""))
       .children(options.map((o) => menuItem(view, mod, o, o, String(counts[o])))));
+}
+
+// PR / Issue の詳細をメインのタブで開く。同じタブがあれば（別のスペースでも）そのタブを選ぶ
+export function openDetailTab(mod, repo, number) {
+  const name = detailTabName(repo, number);
+  const found = findDetailTab(spaces(), panes(), name, mod);
+  if (found) {
+    run("space.select", { id: found.spaceId });
+    run("tab.select", { id: found.tabId });
+  } else {
+    run("tab.new", { name, mod, props: detailTabProps(repo, number) });
+  }
 }

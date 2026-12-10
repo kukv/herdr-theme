@@ -7,6 +7,9 @@ import {
   graphqlArgs,
   fetchLists,
   parseCommand,
+  detailTabName,
+  detailTabProps,
+  findDetailTab,
   relativeTime,
   avatarColor,
   tintBg,
@@ -59,9 +62,29 @@ test("parseCommand", () => {
   assert.deepEqual(parseCommand("refresh"), { kind: "refresh" });
   assert.deepEqual(parseCommand("open:example-org/widgets#12"), { kind: "open", repo: "example-org/widgets", number: 12 });
   assert.deepEqual(parseCommand("tab:review"), { kind: "tab", name: "review" });
-  assert.deepEqual(parseCommand("back"), { kind: "back" });
+  assert.equal(parseCommand("back"), null);
   assert.equal(parseCommand("open:nope"), null);
   assert.equal(parseCommand("rm -rf"), null);
+});
+
+test("detailTabName / detailTabProps", () => {
+  assert.equal(detailTabName("o/r", 12), "o/r#12");
+  assert.deepEqual(detailTabProps("o/r", 12), { view: "detail", repo: "o/r", number: 12 });
+});
+
+test("findDetailTab: a named tab with a pane of the mod, in any space", () => {
+  const spaces = [
+    { id: "s1", tabs: [{ id: "t1", name: "o/r#12", named: false }] },
+    { id: "s2", tabs: [{ id: "t2", name: "o/r#12", named: true }, { id: "t3", name: "o/r#12", named: true }] },
+  ];
+  const panes = [
+    { pane: "p1", tab: "t1", mod: "gh-prs" },
+    { pane: "p2", tab: "t2", terminal: "x" },
+    { pane: "p3", tab: "t3", mod: "gh-prs" },
+  ];
+  assert.deepEqual(findDetailTab(spaces, panes, "o/r#12", "gh-prs"), { spaceId: "s2", tabId: "t3" });
+  assert.equal(findDetailTab(spaces, panes, "o/r#12", "gh-issues"), null);
+  assert.equal(findDetailTab(spaces, panes, "o/r#13", "gh-prs"), null);
 });
 
 test("parseCommand rejects malformed input", () => {

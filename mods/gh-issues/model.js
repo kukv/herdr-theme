@@ -26,7 +26,6 @@ export function graphqlArgs(query, vars) {
 
 export function parseCommand(s) {
   if (s === "refresh") return { kind: "refresh" };
-  if (s === "back") return { kind: "back" };
   if (s.startsWith("tab:")) {
     const name = s.slice(4);
     return name ? { kind: "tab", name } : null;
@@ -163,6 +162,26 @@ export function excludeQualifiers(exclude) {
     .filter((o) => o !== "" && !/\s/.test(o))
     .map((o) => ` -user:${o}`)
     .join("");
+}
+
+// 詳細を開くメインのタブの名前。同じ PR / Issue のタブを探す鍵にもする
+export function detailTabName(repo, number) {
+  return `${repo}#${number}`;
+}
+
+export function detailTabProps(repo, number) {
+  return { view: "detail", repo, number };
+}
+
+// 全スペースから、名前を付けた同じ名前のタブで、その mod のペインがあるものを探す
+export function findDetailTab(spaces, panes, name, mod) {
+  for (const s of spaces) {
+    for (const tab of s.tabs) {
+      if (!tab.named || tab.name !== name) continue;
+      if (panes.some((p) => p.tab === tab.id && p.mod === mod)) return { spaceId: s.id, tabId: tab.id };
+    }
+  }
+  return null;
 }
 
 // --- end shared ---

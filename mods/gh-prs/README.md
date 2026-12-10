@@ -1,12 +1,12 @@
 # gh-prs
 
-GitHub の Pull Request を、herdr のタブバーのボタンと右パネルで扱う mod です。データは `gh api graphql` で取得します。
+GitHub の Pull Request を、herdr の左パネルで扱う mod です。データは `gh api graphql` で取得します。
 
 ## 機能
 
 - 一覧: Created / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
 - 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
-- ボタンのバッジ: Review requested の件数を表示します。
+- バッジ: Review requested の件数を shared の `gh-prs.reviewCount` に書きます。左ツールバーのボタンが読んで表示します。パネルが閉じていても 5 分ごとに更新します。
 - 詳細は Overview / Commits / Checks の 3 画面です。
   - Overview: メタ情報、本文、会話、レビュースレッド、コメント入力。
   - マージ: リポジトリが許可している方式から選べます。`--admin` は権限があるときだけ使えます。
@@ -87,7 +87,7 @@ mod は次の場所から `gh` を探し、見つからなければログイン�
 ln -s <repo>/mods/gh-prs ~/.config/herdr-app/mods/gh-prs
 ```
 
-リポジトリ側のファイルを更新したら、パネルとボタンを開き直してください（レイアウトを切り替えるか開き直す）。symlink 経由ではライブリロードが効かないことがあります。レイアウトへの組み込みは [RECIPE.md](RECIPE.md) を見てください。
+リポジトリ側のファイルを更新したら、パネルを開き直してください（レイアウトを切り替えるか開き直す）。symlink 経由ではライブリロードが効かないことがあります。レイアウトへの組み込みは [RECIPE.md](RECIPE.md) を見てください。
 
 ## コマンド
 

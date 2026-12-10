@@ -1,12 +1,11 @@
 import { View } from "gpui-kit";
 import { InputState, TextareaState } from "gpui-base";
-import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
+import { checking, exec, home, nextCommand, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
 import {
   ISSUE_TABS, LIST_QUERY, fetchLists, normalizeRepo, parseCommand, parseSearchPage,
-  registerPanel, repoOptions, searchQuery,
+  repoOptions, searchQuery,
 } from "./model.js";
-import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
 import { closeDetail, openDetail, renderDetail } from "./detail.js";
@@ -24,9 +23,6 @@ export default class GhIssues extends View {
     this.menuOpen = false;
     this.updatedAt = null;
     if (checking()) return;
-    const panels = registerPanel(shared("workspace.panels"), "gh-issues");
-    if (panels) setShared("workspace.panels", panels);
-    if (props()?.view === "button") return;
     this.gh = makeGh({ exec, home: home() });
     this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
@@ -105,7 +101,6 @@ export default class GhIssues extends View {
   }
 
   render(cx) {
-    if (props()?.view === "button") return renderButton(this, cx);
     if (this.state.detail !== null) return renderDetail(this, cx);
     return renderList(this, cx);
   }

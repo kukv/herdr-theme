@@ -63,38 +63,6 @@ export function tintBg(hex, alpha) {
   return `#${h.slice(0, 6)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 }
 
-export function findNode(tree, id) {
-  if (!tree) return null;
-  if (tree.id === id) return tree;
-  for (const c of tree.children ?? []) {
-    const n = findNode(c, id);
-    if (n) return n;
-  }
-  return null;
-}
-
-export function isPanelOpen(tree, id) {
-  const panel = findNode(tree, "panel");
-  const body = findNode(tree, "panel-body");
-  if (!panel || !body) return false;
-  return !panel.hidden && body.active === id;
-}
-
-export function togglePanelCommands(tree, id) {
-  if (!findNode(tree, "panel") || !findNode(tree, "panel-body")) return [];
-  if (isPanelOpen(tree, id)) return [["layout.hide", { id: "panel" }]];
-  return [
-    ["layout.select", { stack: "panel-body", child: id }],
-    ["layout.show", { id: "panel" }],
-  ];
-}
-
-export function registerPanel(list, id) {
-  const cur = list ?? ["files", "changes"];
-  if (cur.includes(id)) return null;
-  return [...cur, id];
-}
-
 export function mergePages(pages) {
   const rows = pages.flatMap((p) => p.rows);
   const count = pages.length ? pages[0].count : 0;

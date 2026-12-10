@@ -127,7 +127,7 @@ function drop(view, target) {
   }
 }
 
-function folderRow(view, row, { letters, t }) {
+function folderRow(view, row, { t }) {
   const { folder, count, active, blocked } = row;
   const closed = folder.collapsed;
   return h_flex().id(`folder-${folder.id}`).flex_none().h(32).px(8).gap(8).items_center()
@@ -146,7 +146,7 @@ function folderRow(view, row, { letters, t }) {
     })
     .on_click(() => saveFolders(patchFolder(currentFolders(), folder.id, { collapsed: !closed })))
     .child(div().flex_none().w(12).text_size(12).text_color(t.muted).child(closed ? "▸" : "▾"))
-    .child(markBox({ id: folder.id, name: folder.name }, { [folder.id]: folder.color }, letters, t))
+    .child(icon("folder.svg", 16, resolveColor(t, spaceMark(folder, { [folder.id]: folder.color }, false).color)))
     .child(div().min_w(0).truncate().child(folder.name))
     .when(closed, (el) => el.child(div().flex_none().text_size(12).text_color(t.muted).child(`(${count})`)))
     .child(div().flex_1())

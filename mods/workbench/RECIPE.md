@@ -18,7 +18,7 @@
   - Pull requests の右上に件数の丸バッジ（最小幅 15px・高さ 15px、10px の数字、背景 `ansi3`、文字 `background`。アイコンに重ならないよう、ボタンの上へ 2px、右へ 4px はみ出す）。Agents と設定の右上には 7px の点（`blocked`）。
 - **左パネル**（id `sidebar`、初期幅 300px、280〜900px でドラッグで変えられる）
   - Spaces: 見出し行 40px に「Spaces」（13px）と右端にフォルダのボタン（24px、アイコン 14px、`muted`）と「+」（24px）。行は高さ 32px・角丸 6px・13px で、色の四角（10px、角丸 4px。`space_marks` が `letter` なら 16px で頭文字入り）、名前、右に git の情報（12px、`muted`、最大 140px）、対応が必要なら 6px の点（`blocked`）。選択中の行は背景 `selected`・太め。
-    - フォルダ: 一覧の上にまとめ、その下にフォルダの外のスペースを並べる。見出しは行と同じ寸法で、「▾」（開）/「▸」（閉）（12px、`muted`、幅 12px）、色の四角、名前、閉じているときは「(N)」（12px、`muted`）。閉じていて中に選択中のスペースがあれば背景 `selected`・太め、blocked があれば 6px の点。フォルダの中のスペースの行は左の余白 28px。
+    - フォルダ: 一覧の上にまとめ、その下にフォルダの外のスペースを並べる。見出しは行と同じ寸法で、「▾」（開）/「▸」（閉）（12px、`muted`、幅 12px）、フォルダのアイコン（`folder.svg` 16px、フォルダの色。未設定は `accent`。スペースの行と見分けるため四角は使わない）、名前、閉じているときは「(N)」（12px、`muted`）。閉じていて中に選択中のスペースがあれば背景 `selected`・太め、blocked があれば 6px の点。フォルダの中のスペースの行は左の余白 28px。
   - Agents: 見出し行 40px に「Agents」、件数（12px、`dim`）、blocked がいれば「N need you」（`blocked`）、右端に並べ方の切り替え（「By space」/「By priority」、12px、`muted`）。スペースごとの見出し（11.5px、`dim`）の下に、高さ 32px の行: プログラムのアイコン、タイトル、経過時間（`<1m` / `5m` / `2h` / `3d`、12px、`dim`）、状態の印。エージェントがいないときは「Agents show up here once they report their status.」。
   - Pull requests / Issues / Files / Changes: それぞれ `gh-prs` / `gh-issues` / `files` / `changes` mod の表示（`bare: true`）。
 - **作業面**: 今までどおりの `sheet`（角丸 11px のペイン群）と、右・下の 8px の余白。

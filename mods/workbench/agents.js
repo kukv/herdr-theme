@@ -1,7 +1,8 @@
 import { div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
-import { agents, checking, run, theme, window } from "herdr";
+import { agents, checking, home, run, spaces, theme, window } from "herdr";
 import { agentTitle, ageLabel, groupAgents } from "./agents-model.js";
+import { displayName } from "./spaces-model.js";
 import { programIcon, statusMark } from "./tabs.js";
 
 const SORT_KEY = "agents.sort";
@@ -62,9 +63,13 @@ export function renderAgents(view, _cx) {
     body.child(div().px(8).py(6).text_size(12).line_height("16px").text_color(t.dim)
       .child("Agents show up here once they report their status."));
   }
+  // 見出しの名前は Spaces 一覧と同じく、作ったときのディレクトリ名で出す。
+  const spaceById = new Map(spaces().map((s) => [s.id, s]));
   for (const g of groupAgents(list, view.sort)) {
     if (g.space !== null) {
-      body.child(div().flex_none().px(8).pt(8).pb(2).text_size(11.5).text_color(t.dim).truncate().child(g.name));
+      const space = spaceById.get(g.space);
+      const name = space ? displayName(space, home()) : g.name;
+      body.child(div().flex_none().px(8).pt(8).pb(2).text_size(11.5).text_color(t.dim).truncate().child(name));
     }
     for (const a of g.rows) body.child(agentRow(a, now, t));
   }

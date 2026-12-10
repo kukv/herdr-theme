@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gitFolder, gitTail, gitWatch, needsRefresh, spaceMark } from "../spaces-model.js";
+import {
+  activeRow, addFolder, cleanFolders, displayName, dropFolder, dropSpace, folderOrder, gitFolder, gitTail, gitWatch, needsRefresh,
+  folderRenameField, orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
+} from "../spaces-model.js";
 
 test("gitTail: worktree はブランチを省き、ahead を出す", () => {
   assert.equal(gitTail("sorted-raven", { repo: "widgets", branch: "worktree-sorted-raven", ahead: 8, behind: 0 }), "widgets ↑8");
@@ -69,4 +72,145 @@ test("needsRefresh: 最初、一覧の変化、working から変わったとき"
   // working になっただけでは取り直さない
   const idle = gitWatch(spaces, [], []);
   assert.equal(needsRefresh(idle, gitWatch(spaces, [], agents)), false);
+});
+
+const S = (id, extra = {}) => ({ id, name: id, active: false, status: "idle", tabs: [], ...extra });
+
+test("readFolders: null や配列以外は空、壊れた要素は捨てて既定で埋める", () => {
+  assert.deepEqual(readFolders(null), []);
+  assert.deepEqual(readFolders({ a: 1 }), []);
+  assert.deepEqual(readFolders([{ name: "x" }, { id: "f1" }]),
+    [{ id: "f1", name: "Folder", color: null, collapsed: false, spaces: [] }]);
+});
+
+test("readFolders: 同じスペースが 2 つのフォルダにあれば先のフォルダだけ", () => {
+  const r = readFolders([{ id: "a", spaces: ["s1"] }, { id: "b", spaces: ["s1", "s2"] }]);
+  assert.deepEqual(r.map((f) => f.spaces), [["s1"], ["s2"]]);
+});
+
+test("cleanFolders: 閉じたスペースの id を取り除く", () => {
+  const f = readFolders([{ id: "a", spaces: ["s1", "gone"] }]);
+  assert.deepEqual(cleanFolders(f, ["s1"])[0].spaces, ["s1"]);
+});
+
+test("visibleRows: フォルダ → 中 → 外（herdr 順）。閉じたフォルダの中は描かない", () => {
+  const spaces = [S("s1"), S("s2", { active: true }), S("s3", { status: "blocked" }), S("s4")];
+  const folders = readFolders([
+    { id: "a", spaces: ["s3", "s1", "gone"] },
+    { id: "b", collapsed: true, spaces: ["s2"] },
+  ]);
+  const rows = visibleRows(spaces, folders);
+  assert.deepEqual(rows.map((r) => r.kind === "folder" ? `F:${r.folder.id}` : r.space.id),
+    ["F:a", "s3", "s1", "F:b", "s4"]);
+  assert.equal(rows[0].count, 2);
+  assert.equal(rows[0].blocked, true);
+  assert.equal(rows[3].active, true);
+  assert.equal(rows[1].folder, "a");
+  assert.equal(rows[4].folder, null);
+});
+
+test("activeRow: 選択中のスペース、閉じたフォルダの中なら見出し", () => {
+  const spaces = [S("s1"), S("s2", { active: true })];
+  const open = visibleRows(spaces, readFolders([{ id: "a", spaces: ["s2"] }]));
+  assert.equal(activeRow(open), 1);
+  const closed = visibleRows(spaces, readFolders([{ id: "a", collapsed: true, spaces: ["s2"] }]));
+  assert.equal(activeRow(closed), 0);
+  assert.equal(activeRow(visibleRows([S("s1")], [])), -1);
+});
+
+const ids = (xs) => xs.map((s) => s.id);
+const base = () => ({
+  spaces: [S("s1"), S("s2"), S("s3"), S("s4"), S("s5")],
+  folders: readFolders([{ id: "a", spaces: ["s1", "s2"] }, { id: "b", spaces: ["s3"] }]),
+});
+
+test("dropSpace: 見出しで離すとそのフォルダの最後へ", () => {
+  const { spaces, folders } = base();
+  const r = dropSpace(spaces, folders, "s4", { folder: "a" });
+  assert.deepEqual(r.folders[0].spaces, ["s1", "s2", "s4"]);
+  assert.deepEqual(r.order, ["s1", "s2", "s4", "s3", "s5"]);
+});
+
+test("dropSpace: 同じフォルダの中は今の並べ替えと同じ位置へ", () => {
+  const { spaces, folders } = base();
+  assert.deepEqual(dropSpace(spaces, folders, "s2", { space: "s1" }).folders[0].spaces, ["s2", "s1"]);
+  assert.deepEqual(dropSpace(spaces, folders, "s1", { space: "s2" }).folders[0].spaces, ["s2", "s1"]);
+});
+
+test("dropSpace: 別のグループのスペースで離すとその後ろへ", () => {
+  const { spaces, folders } = base();
+  const r = dropSpace(spaces, folders, "s5", { space: "s1" });
+  assert.deepEqual(r.folders[0].spaces, ["s1", "s5", "s2"]);
+  const out = dropSpace(spaces, folders, "s1", { space: "s4" });
+  assert.deepEqual(out.folders[0].spaces, ["s2"]);
+  assert.deepEqual(out.order, ["s2", "s3", "s4", "s1", "s5"]);
+});
+
+test("dropSpace: 下の余白で離すと外の最後へ", () => {
+  const { spaces, folders } = base();
+  const r = dropSpace(spaces, folders, "s3", { end: true });
+  assert.deepEqual(r.folders[1].spaces, []);
+  assert.deepEqual(r.order, ["s1", "s2", "s4", "s5", "s3"]);
+});
+
+test("dropSpace: 自分の上で離すか、知らない id なら null", () => {
+  const { spaces, folders } = base();
+  assert.equal(dropSpace(spaces, folders, "s1", { space: "s1" }), null);
+  assert.equal(dropSpace(spaces, folders, "zz", { folder: "a" }), null);
+});
+
+test("dropFolder: 離した見出しの位置へ。先頭へも動かせる", () => {
+  const f = readFolders([{ id: "a" }, { id: "b" }, { id: "c" }]);
+  assert.deepEqual(ids(dropFolder(f, "c", "a")), ["c", "a", "b"]);
+  assert.deepEqual(ids(dropFolder(f, "a", "b")), ["b", "a", "c"]);
+  assert.equal(dropFolder(f, "a", "a"), null);
+});
+
+test("folderOrder: フォルダ順に中、その後に外（herdr 順）", () => {
+  const { spaces, folders } = base();
+  assert.deepEqual(folderOrder(spaces, folders), ["s1", "s2", "s3", "s4", "s5"]);
+  assert.deepEqual(folderOrder(spaces, removeFolder(folders, "a")), ["s3", "s1", "s2", "s4", "s5"]);
+});
+
+test("orderMoves: 目標どおりなら空、違えば 1 始まりの位置で動かす", () => {
+  assert.deepEqual(orderMoves(["a", "b", "c"], ["a", "b", "c"]), []);
+  assert.deepEqual(orderMoves(["a", "b", "c"], ["c", "a", "b"]), [{ id: "c", index: 1 }]);
+  assert.deepEqual(orderMoves(["a", "b", "c", "d"], ["b", "d", "a", "c"]),
+    [{ id: "b", index: 1 }, { id: "d", index: 2 }]);
+});
+
+test("dropSpace: フォルダに閉じたスペースの id が残っていても、目標どおりなら move を出さない", () => {
+  const spaces = [S("A"), S("B"), S("C")];
+  const folders = readFolders([{ id: "f", spaces: ["X", "A"] }]);
+  const r = dropSpace(spaces, folders, "A", { folder: "f" });
+  assert.deepEqual(r.order, ["A", "B", "C"]);
+  assert.deepEqual(orderMoves(["A", "B", "C"], r.order), []);
+  const c = dropSpace(spaces, folders, "C", { space: "B" });
+  assert.deepEqual(orderMoves(["A", "B", "C"], c.order), [{ id: "C", index: 2 }]);
+});
+
+test("orderMoves: current に無い id は目標から除いて数える", () => {
+  assert.deepEqual(orderMoves(["A", "B", "C"], ["X", "A", "B", "C"]), []);
+});
+
+test("folderRenameField: 既定の名前のままなら欄は空で placeholder に出す", () => {
+  assert.deepEqual(folderRenameField({ name: "Folder" }), { placeholder: "Folder", value: "" });
+  assert.deepEqual(folderRenameField({ name: "Work" }), { placeholder: "Folder", value: "Work" });
+  assert.deepEqual(folderRenameField(undefined), { placeholder: "Folder", value: "" });
+});
+
+test("addFolder / patchFolder / removeFolder", () => {
+  const f = addFolder([], "f1");
+  assert.deepEqual(f, [{ id: "f1", name: "Folder", color: null, collapsed: false, spaces: [] }]);
+  assert.equal(patchFolder(f, "f1", { collapsed: true })[0].collapsed, true);
+  assert.deepEqual(removeFolder(f, "f1"), []);
+});
+
+test("displayName: 名前を付けたスペースはその名前、それ以外は作ったときのディレクトリ名", () => {
+  const home = "/Users/me";
+  assert.equal(displayName({ name: "mine", named: true, folder: "/Users/me/dev/app" }, home), "mine");
+  assert.equal(displayName({ name: "worktree-x", named: false, folder: "/Users/me/dev/app" }, home), "app");
+  assert.equal(displayName({ name: "x", named: false, folder: "/Users/me/dev/app/" }, home), "app");
+  assert.equal(displayName({ name: "x", named: false, folder: "/Users/me" }, home), "~");
+  assert.equal(displayName({ name: "x", named: false, folder: "" }, home), "~");
 });

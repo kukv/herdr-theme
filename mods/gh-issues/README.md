@@ -6,7 +6,7 @@ GitHub の Issue を、herdr の左パネルで扱う mod です。データは 
 
 - 一覧: Created / Assigned の 2 タブ。
 - 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
-- 詳細: メタ情報、本文、コメントを表示します。
+- 詳細: 一覧の行を押すと、herdr のメインの領域（ターミナルと同じ）に `owner/repo#N` という名前のタブで、メタ情報、本文、コメントを表示します。左パネルは一覧のままです。同じ名前で中身が gh-issues のタブがあれば（別のスペースでも）、新しく開かずにそのタブを選びます。詳細のタブは表示中は 5 分ごとに取り直します。
 - コメントの投稿。
 - Issue を閉じる。
 
@@ -44,6 +44,7 @@ ln -s <repo>/mods/gh-issues ~/.config/herdr-app/mods/gh-issues
 ```sh
 herdr-app do gh-issues.refresh
 herdr-app do gh-issues.tab:created    # created | assigned
-herdr-app do gh-issues.open:<owner>/<repo>#<number>
-herdr-app do gh-issues.back
+herdr-app do gh-issues.open:<owner>/<repo>#<number>   # 詳細のタブを開く（あれば選ぶ）
 ```
+
+コマンドは表示中のコピーに届きます。詳細のタブは `refresh` で詳細を取り直します。

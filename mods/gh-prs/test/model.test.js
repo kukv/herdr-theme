@@ -93,7 +93,6 @@ import {
   contentWidth,
   scrollStepsForTop,
   commentCounts,
-  topFileIndex,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -1447,20 +1446,4 @@ test("commentCounts: unresolved thread comments plus drafts, per file", () => {
   const drafts = [{ path: "b.js" }, { path: "a.js" }];
   assert.deepEqual(commentCounts(files, threads, drafts), [3, 1]);
   assert.deepEqual(commentCounts(files, [], []), [0, 0]);
-});
-
-test("topFileIndex: the file whose section holds the offset", () => {
-  const rows = [
-    { kind: "file", file: 0, height: 40 }, { kind: "line", height: 18 },
-    { kind: "gap", height: 10 }, { kind: "file", file: 1, height: 40 },
-  ];
-  assert.equal(topFileIndex([], 0), null);
-  assert.equal(topFileIndex(rows, 0), 0);
-  assert.equal(topFileIndex(rows, 57), 0);
-  // gap は直前のファイル、次の見出しの行の始まりから次のファイル
-  assert.equal(topFileIndex(rows, 60), 0);
-  assert.equal(topFileIndex(rows, 68), 1);
-  // 閉じたファイル（見出しだけ）でもそのファイル、末尾より先は最後のファイル
-  assert.equal(topFileIndex(rows, 100), 1);
-  assert.equal(topFileIndex(rows, 500), 1);
 });

@@ -872,19 +872,6 @@ export function commentCounts(files, threads, drafts) {
   });
 }
 
-// 仮想リストの上端（offset）にあるファイルの番号（固定の見出しに出す）。上端の行より前にある最後の見出しのファイル。
-// ファイルの間の gap は直前のファイルに数える。行がなければ null
-export function topFileIndex(rows, offset) {
-  let file = null;
-  let top = 0;
-  for (const row of rows) {
-    if (top > offset) break;
-    if (row.kind === "file") file = row.file;
-    top += row.height;
-  }
-  return file;
-}
-
 // 1 回のスクロールで、目的の行が上端からこれだけ下に残るなら 1 回で済ませる（diff の 1 行分）
 const SCROLL_SLACK = 18;
 

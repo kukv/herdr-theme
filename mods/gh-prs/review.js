@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { Radio, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
+import { Radio, ScrollHandle, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, setShared, shared, theme } from "herdr";
 import { diffViewWidth, renderDiffList, scrollToFile } from "./diff.js";
 import { renderTree, treeToggle } from "./tree.js";
@@ -21,7 +21,7 @@ export function initReviewTab(view, p, cx) {
     repo: p.repo, number: p.number, phase: "loading", message: "", gen: 0,
     head: null, files: [], collapsed: new Set(), tree: { collapsed: new Set(), hidden: false },
     // diff の仮想リスト。rows は diffRows の行（開閉・書き溜め・スレッド・表示幅が変わったら作り直す）
-    list: { viewWidth: 0, shift: false, handle: VirtualListScrollHandle.new() }, rows: null,
+    list: { viewWidth: 0, shift: false, handle: VirtualListScrollHandle.new(), xHandle: ScrollHandle.new() }, rows: null,
     // drafts は書き溜め、outdated は今の diff に行がない書き溜めの id、pushed は保存後に push されたか
     drafts: [], outdated: new Set(), pushed: false,
     // compose は下部の入力欄の位置（id は編集中の書き溜め、新しいコメントなら null）
@@ -247,19 +247,14 @@ function clickLine(view, file, i, shift, cx) {
   openCompose(view, { path: f.path, ...reviewPosition(lines[i]) }, null, cx, file, i);
 }
 
-// ファイルの diff を開閉する（見出しの行と固定の見出しのクリック）
-function toggleFile(r, file, cx) {
-  if (r.collapsed.has(file)) r.collapsed.delete(file);
-  else r.collapsed.add(file);
-  r.rows = null;
-  cx.notify();
-}
-
 // 仮想リストの行のクリック: 見出しは開閉、diff の行は入力欄、書き溜めはその編集
 function clickRow(view, row, shift, cx) {
   const r = view.review;
   if (row.kind === "file") {
-    toggleFile(r, row.file, cx);
+    if (row.open) r.collapsed.add(row.file);
+    else r.collapsed.delete(row.file);
+    r.rows = null;
+    cx.notify();
   } else if (row.kind === "line") {
     // 閉じた PR には送れないので、行のクリックで入力欄を開かない
     if (r.head.state === "OPEN" && reviewPosition(row.line)) clickLine(view, row.file, row.index, shift, cx);
@@ -551,11 +546,6 @@ export function renderReviewTab(view, _cx) {
         id: "gh-prs-review-diff", list: r.list, files: r.files, rows: reviewRows(r),
         width: Math.max(diffViewWidth(r.list), r.textWidth),
         onClick: (row, shift, cx) => clickRow(view, row, shift, cx),
-        // 開閉で上の行の高さが変わるので、そのファイルの見出しを上端に戻す
-        onHeader: (file, cx) => {
-          toggleFile(r, file, cx);
-          scrollToFile(r.list, reviewRows(r), file, cx);
-        },
         onResize: () => {
           r.rows = null;
         },

@@ -45,7 +45,7 @@ root  column  titlebar "none", traffic_lights [12, 16], background "chrome", res
 ├─ top-bar      block  {px: 46}, window_drag: true     workbench {role: "top"}
 └─ body         row
    ├─ toolbar   block  {px: 44}, min 44, max 44        workbench {role: "rail"}
-   ├─ sidebar   column {px: 300}, min 280, max 900
+   ├─ sidebar   column {px: 300}, min 280, max 900, background "chrome"（どのパネルを開いても Spaces / Agents と同じ背景にする）
    │  └─ sidebar-body  stack, active "spaces"
    │     ├─ spaces     block  workbench {role: "spaces"}
    │     ├─ agents     block  workbench {role: "agents"}

@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { ScrollHandle, h_flex, v_flex } from "gpui-base";
-import { agents, checking, run, theme } from "herdr";
+import { agents, checking, run, theme, window } from "herdr";
 import { agentTitle, ageLabel, groupAgents } from "./agents-model.js";
 import { programIcon, statusMark } from "./tabs.js";
 
@@ -15,7 +15,9 @@ export function initAgents(view, cx) {
   view.sort = stored === "priority" ? "priority" : "space";
   if (checking()) return;
   // 経過時間の表示を進める。
-  cx.timer.every(TICK, (cx) => cx.notify());
+  cx.timer.every(TICK, (cx) => {
+    if (window()?.visible !== false) cx.notify();
+  });
 }
 
 function sortButton(view, t) {

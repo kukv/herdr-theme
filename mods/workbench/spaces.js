@@ -16,7 +16,7 @@ const COLORS = [
 
 const icon = (file, size, color) => svg(`mods/workbench/${file}`).size(size).text_color(color);
 // space.colors の値は theme の名前か、そのままの色。
-const resolveColor = (t, value) => t[value] ?? value;
+const resolveColor = (t, value) => (Object.hasOwn(t, value) ? t[value] : value);
 
 export function initSpaces(view, cx) {
   view.spaceScroll = ScrollHandle.new();
@@ -44,14 +44,18 @@ function refreshGit(view, cx) {
   view.gitBusy = true;
   view.gitAgain = false;
   cx.spawn(async (cx) => {
-    const all = panes();
-    const next = {};
-    await Promise.all(spaces().map(async (s) => {
-      const folder = gitFolder(s, all);
-      if (folder) next[s.id] = await view.git.info(folder);
-    }));
-    view.gitInfo = next;
-    view.gitBusy = false;
+    try {
+      const all = panes();
+      const next = {};
+      await Promise.all(spaces().map(async (s) => {
+        const folder = gitFolder(s, all);
+        if (folder) next[s.id] = await view.git.info(folder);
+      }));
+      view.gitInfo = next;
+    } finally {
+      // 例外や中断でも次の取り直しを止めない。
+      view.gitBusy = false;
+    }
     cx.notify();
     if (view.gitAgain) refreshGit(view, cx);
   });

@@ -102,3 +102,89 @@ export function visibleRows(spaces, folders) {
 export function activeRow(rows) {
   return rows.findIndex((r) => (r.kind === "space" ? r.space.active : r.folder.collapsed && r.active));
 }
+
+// 列 list の要素 from を、離した要素 to の位置へ動かす（下へは後ろ、上へは前。dropMove と同じ）。
+function moveTo(list, from, to) {
+  const index = list.indexOf(to);
+  const next = list.filter((x) => x !== from);
+  next.splice(index, 0, from);
+  return next;
+}
+
+// スペースをドラッグして離した結果。target は { folder } / { space } / { end: true }。
+// order は herdr 本体の並びの目標（フォルダ順に中、その後に外）。何も変わらないなら null。
+export function dropSpace(spaces, folders, from, target) {
+  const all = spaces.map((s) => s.id);
+  if (!all.includes(from) || target.space === from) return null;
+  const owner = (id) => folders.find((f) => f.spaces.includes(id)) ?? null;
+  const looseOf = (fs) => all.filter((id) => !fs.some((f) => f.spaces.includes(id)));
+  const source = owner(from);
+  const next = folders.map((f) => ({ ...f, spaces: f.spaces.filter((id) => id !== from) }));
+  let loose = looseOf(folders).filter((id) => id !== from);
+
+  if (target.folder !== undefined) {
+    const dest = next.find((f) => f.id === target.folder);
+    if (!dest) return null;
+    dest.spaces.push(from);
+  } else if (target.space !== undefined) {
+    if (!all.includes(target.space)) return null;
+    const destOwner = owner(target.space);
+    const dest = destOwner ? next.find((f) => f.id === destOwner.id) : null;
+    let placed;
+    if ((source?.id ?? null) === (destOwner?.id ?? null)) {
+      placed = moveTo(destOwner ? destOwner.spaces : looseOf(folders), from, target.space);
+    } else {
+      placed = [...(dest ? dest.spaces : loose)];
+      placed.splice(placed.indexOf(target.space) + 1, 0, from);
+    }
+    if (dest) dest.spaces = placed;
+    else loose = placed;
+  } else if (target.end) {
+    loose.push(from);
+  } else {
+    return null;
+  }
+  return { folders: next, order: [...next.flatMap((f) => f.spaces), ...loose] };
+}
+
+// フォルダの見出しをドラッグして離した結果。同じか見つからなければ null。
+export function dropFolder(folders, from, to) {
+  if (from === to) return null;
+  const ids = folders.map((f) => f.id);
+  if (!ids.includes(from) || !ids.includes(to)) return null;
+  return moveTo(ids, from, to).map((id) => folders.find((f) => f.id === id));
+}
+
+// herdr 本体の並びの目標: フォルダ順に中のスペース、その後に外のスペース（herdr 順）。
+export function folderOrder(spaces, folders) {
+  const all = spaces.map((s) => s.id);
+  const inside = folders.flatMap((f) => f.spaces).filter((id) => all.includes(id));
+  return [...inside, ...all.filter((id) => !inside.includes(id))];
+}
+
+// current を desired にする space.move の列。index は 1 から数えた移動先。
+export function orderMoves(current, desired) {
+  const list = [...current];
+  const moves = [];
+  desired.forEach((id, i) => {
+    if (list[i] === id) return;
+    const from = list.indexOf(id);
+    if (from < 0) return;
+    list.splice(from, 1);
+    list.splice(i, 0, id);
+    moves.push({ id, index: i + 1 });
+  });
+  return moves;
+}
+
+export function addFolder(folders, id) {
+  return [...folders, { id, name: "Folder", color: null, collapsed: false, spaces: [] }];
+}
+
+export function patchFolder(folders, id, patch) {
+  return folders.map((f) => (f.id === id ? { ...f, ...patch } : f));
+}
+
+export function removeFolder(folders, id) {
+  return folders.filter((f) => f.id !== id);
+}

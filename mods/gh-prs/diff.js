@@ -59,7 +59,7 @@ export function renderPatch({ id, lines }) {
 function fileRow(row, file, width, x) {
   const t = theme();
   const name = file.previous ? `${file.previous} → ${file.path}` : file.path;
-  return h_flex().w_full().h(row.height).bg(t.raised).border_t_1().border_b_1().border_color(t.border).cursor_pointer()
+  return h_flex().w_full().h(row.height).overflow_hidden().bg(t.raised).border_t_1().border_b_1().border_color(t.border).cursor_pointer()
     .child(h_flex().flex_none().ml(x).w(width).h_full().px(12).gap(8).items_center()
       .child(svg(`mods/gh-prs/${row.open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().font_family(String(settings().font_family)).text_size(12).child(name))
@@ -84,7 +84,8 @@ export function renderDiffList({ id, list, files, rows, width, onClick, onResize
   const t = theme();
   const view = diffViewWidth(list);
   // 横にスクロールした量。ファイルの見出しはこの分だけずらして、横に流れないようにする
-  const x = list.xHandle.offset().x;
+  // 中身の幅を超えてずらすと見出しが中身を広げ、さらに横にスクロールできてしまうので、中身の右端までに抑える
+  const x = Math.min(list.xHandle.offset().x, Math.max(0, width - view));
   const renderRow = (row) => {
     if (row.kind === "gap") return div().w_full().h(row.height).bg(t.surface);
     if (row.kind === "file") return fileRow(row, files[row.file], view, x);

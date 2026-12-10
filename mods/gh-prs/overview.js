@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
-import { Checkbox, Input, Popover, TextView, Textarea, h_flex, v_flex } from "gpui-base";
+import { Checkbox, Input, Popover, Textarea, h_flex, v_flex } from "gpui-base";
 import { settings, theme } from "herdr";
 import {
   avatarColor, closeArgs, hunkDiffLines, mentionReply, mergeArgs, mergeBlocked, mergeBlockers, prTimeline, relativeTime,
   replyThreadMutation, resolveThreadMutation, threadWhere, tintBg,
 } from "./model.js";
 import { act, askConfirm, runOp } from "./detail.js";
-import { button } from "./ui.js";
+import { button, markdownView } from "./ui.js";
 import { renderPatch } from "./diff.js";
 
 const METHOD_LABELS = { squash: "Squash", merge: "Merge commit", rebase: "Rebase" };
@@ -17,9 +17,10 @@ function heading(text) {
   return div().text_size(12).font_medium().text_color(theme().muted).child(text);
 }
 
-function avatar(login) {
-  return div().flex_none().size(20).rounded_full().bg(avatarColor(login)).flex().items_center().justify_center()
-    .text_size(10).child((login[0] ?? "?").toUpperCase());
+// ユーザーごとに色を付けた丸。メタ情報は 18 (9.5px の文字)、コメントは 20 (10px)
+function avatar(login, size = 20) {
+  return div().flex_none().size(size).rounded_full().bg(avatarColor(login)).flex().items_center().justify_center()
+    .text_size(size === 18 ? 9.5 : 10).child((login[0] ?? "?").toUpperCase());
 }
 
 function statusRow(icon, color, label, note, last) {
@@ -62,8 +63,8 @@ function statusBox(pr) {
     .child(statusRow(...conflicts, true));
 }
 
-function markdown(id, text) {
-  return TextView.markdown(id, text).selectable(true).text_size(13).line_height("21px");
+function markdown(view, id, text) {
+  return markdownView(id, text, view.state.detail.openDetails);
 }
 
 const REVIEW_STATES = {
@@ -74,20 +75,44 @@ const REVIEW_STATES = {
   PENDING: ["Pending", "muted"],
 };
 
-function people(pr) {
+function none() {
+  return div().text_color(theme().dim).child("None");
+}
+
+function metaRow(label, value) {
   const t = theme();
-  return v_flex().gap(18)
-    .when(pr.reviewers.length > 0, (el) => el.child(v_flex().gap(8).child(heading("Reviewers"))
-      .children(pr.reviewers.map((r) => {
-        const [label, color] = REVIEW_STATES[r.state] ?? [r.state, "muted"];
-        return h_flex().gap(8).items_center()
-          .child(avatar(r.login))
-          .child(div().flex_1().min_w(0).truncate().child(r.login))
-          .child(div().flex_none().text_size(12).text_color(t[color]).child(label));
-      }))))
-    .when(pr.labels.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(pr.labels.map((l) =>
-      div().px(8).py(2).rounded_full().border_1().border_color(t.input)
-        .text_size(11.5).text_color(t.foreground).child(l.name)))));
+  return h_flex().items_center()
+    .child(div().flex_none().w(96).text_color(t.muted).child(label))
+    .child(div().flex_1().min_w(0).child(value));
+}
+
+function labelTag(l) {
+  return div().flex_none().px(6).rounded(4).text_size(11).line_height("16px")
+    .bg(tintBg(l.color, 0.12)).text_color(`#${l.color}`).child(l.name);
+}
+
+// Reviewers、Assignees、Labels、Milestone。Issue の詳細と同じ並び
+function meta(pr) {
+  const t = theme();
+  const reviewers = pr.reviewers.length === 0 ? none()
+    : v_flex().gap(6).children(pr.reviewers.map((r) => {
+      const [label, color] = REVIEW_STATES[r.state] ?? [r.state, "muted"];
+      return h_flex().gap(6).items_center()
+        .child(avatar(r.login, 18))
+        .child(div().min_w(0).truncate().child(r.login))
+        .child(div().flex_none().text_size(12).text_color(t[color]).child(label));
+    }));
+  const assignees = pr.assignees.length === 0 ? none()
+    : h_flex().flex_wrap().gap(10).children(pr.assignees.map((login) =>
+      h_flex().gap(6).items_center().child(avatar(login, 18)).child(login)));
+  const labels = pr.labels.length === 0 ? none()
+    : h_flex().flex_wrap().gap(6).children(pr.labels.map(labelTag));
+  const milestone = pr.milestone === null ? none() : div().child(pr.milestone);
+  return v_flex().gap(10).text_size(12.5)
+    .child(metaRow("Reviewers", reviewers))
+    .child(metaRow("Assignees", assignees))
+    .child(metaRow("Labels", labels))
+    .child(metaRow("Milestone", milestone));
 }
 
 // Merge の見出しの右の「Method {方法} ⌄」。押すと許可された方法だけのメニューを開く
@@ -190,7 +215,7 @@ function mergeBox(view) {
         { kind: "danger", disabled: busy, onClick: close })))));
 }
 
-function commentItem(id, c, now, extra) {
+function commentItem(view, id, c, now, extra) {
   const t = theme();
   return h_flex().gap(8).items_start()
     .child(avatar(c.author))
@@ -198,7 +223,7 @@ function commentItem(id, c, now, extra) {
       .child(h_flex().gap(4).text_size(12)
         .child(div().font_medium().child(c.author))
         .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
-      .child(markdown(id, c.body))
+      .child(markdown(view, id, c.body))
       .when(extra !== null, (el) => el.child(extra)));
 }
 
@@ -227,7 +252,7 @@ function thread(view, th, now) {
     .when(hunk.length > 0, (el) => el.child(div().border_b_1().border_color(t.border)
       .child(renderPatch({ id: `gh-prs-thread-hunk-${th.id}`, lines: hunk }))))
     .child(v_flex().p(10).gap(10)
-      .children(th.comments.map((c, i) => commentItem(`gh-prs-t-${th.id}-${i}`, c, now, null)))
+      .children(th.comments.map((c, i) => commentItem(view, `gh-prs-t-${th.id}-${i}`, c, now, null)))
       .when(!th.resolved && reply !== undefined, (el) => el
         .child(h_flex().gap(6).pl(28)
           .child(Input.new(reply).flex_1().min_w(0).h(30).px(10).rounded(7)
@@ -270,20 +295,20 @@ function conversation(view, now) {
     .child(heading("Conversation"))
     .children(prTimeline(d.pr).map((x) => {
       if (x.type === "thread") return x.item.resolved ? resolvedThread(view, x.item, now) : thread(view, x.item, now);
-      return commentItem(`gh-prs-c-${x.index}`, x.item, now,
+      return commentItem(view, `gh-prs-c-${x.index}`, x.item, now,
         h_flex().child(button(`gh-prs-reply-c-${x.index}`, "Reply",
           { kind: "ghost", h: 22, px: 0, onClick: reply(x.item) })));
     }));
 }
 
-// Overview: 状態、説明、レビュアーとラベル、Merge、会話（スレッドとコメントを時系列で）
+// Overview: メタ情報、説明、会話（スレッドとコメントを時系列で）、状態、Merge
 export function renderOverview(view, _cx) {
   const pr = view.state.detail.pr;
   const now = Date.now();
   return v_flex().gap(18)
-    .when(pr.state === "OPEN", (el) => el.child(statusBox(pr)))
-    .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-prs-desc", pr.body)))
-    .when(pr.reviewers.length > 0 || pr.labels.length > 0, (el) => el.child(people(pr)))
+    .child(meta(pr))
+    .child(v_flex().gap(8).child(heading("Description")).child(markdown(view, "gh-prs-desc", pr.body)))
     .when(pr.threads.length + pr.comments.length > 0, (el) => el.child(conversation(view, now)))
+    .when(pr.state === "OPEN", (el) => el.child(statusBox(pr)))
     .when(pr.state === "OPEN", (el) => el.child(mergeBox(view)));
 }

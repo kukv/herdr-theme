@@ -190,6 +190,63 @@ export function detailTabShown(spaces, name) {
   return space?.tabs.some((t) => t.active && t.named && t.name === name) ?? false;
 }
 
+// 開き終わりの組になったフェンス (``` か ~~~) の範囲。中の <details> は文字として残す
+function fencedRanges(text) {
+  const ranges = [];
+  let pos = 0;
+  let fence = null;
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (m && fence === null) {
+      fence = m[1];
+      start = pos;
+    } else if (m && m[1][0] === fence[0] && m[1].length >= fence.length) {
+      ranges.push([start, pos + line.length]);
+      fence = null;
+    }
+    pos += line.length + 1;
+  }
+  if (fence !== null) ranges.push([start, text.length]);
+  return ranges;
+}
+
+// Markdown を、ふつうの部分 ({type:"md"}) と一番外側の <details> ({type:"details"}) に分ける。
+// 入れ子の <details> は body に残す。閉じていない <details> はそのまま Markdown として残す
+export function splitDetails(md) {
+  const text = md ?? "";
+  const fences = fencedRanges(text);
+  const tag = /<(\/?)details\b[^>]*>/gi;
+  const out = [];
+  const pushMd = (s) => { if (s.trim() !== "") out.push({ type: "md", text: s }); };
+  let depth = 0;
+  let last = 0;
+  let openAt = 0;
+  let start = 0;
+  let open = false;
+  let m;
+  while ((m = tag.exec(text)) !== null) {
+    const at = m.index;
+    if (fences.some(([s, e]) => at >= s && at < e)) continue;
+    if (m[1] === "") {
+      if (depth === 0) {
+        openAt = at;
+        start = at + m[0].length;
+        open = /\sopen\b/i.test(m[0]);
+      }
+      depth++;
+    } else if (depth > 0 && --depth === 0) {
+      pushMd(text.slice(last, openAt));
+      const inner = text.slice(start, at);
+      const s = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
+      const summary = s ? s[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() : "";
+      out.push({ type: "details", summary: summary || "Details", body: s ? inner.slice(s[0].length) : inner, open });
+      last = at + m[0].length;
+    }
+  }
+  pushMd(text.slice(last));
+  return out;
+}
 // --- end shared ---
 
 export const PR_TABS = [
@@ -255,7 +312,7 @@ export function parseSearchPage(data) {
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
 
-export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} assignees(first:20){nodes{login}} labels(first:20){nodes{name color}} milestone{title} reviewThreads(first:50){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
 
 const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
@@ -352,7 +409,9 @@ export function parsePrDetail(data, repo) {
     ].filter(Boolean),
     canAdmin: r.viewerPermission === "ADMIN",
     reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
+    assignees: (pr.assignees?.nodes ?? []).map((a) => a.login),
     labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
+    milestone: pr.milestone?.title ?? null,
     threads: parseThreads(pr.reviewThreads?.nodes),
     comments: (pr.comments?.nodes ?? []).map((c) => ({
       author: c.author?.login ?? "ghost",

@@ -37,7 +37,9 @@
           { "author": null, "state": "COMMENTED" }
         ]
       },
+      "assignees": { "nodes": [{ "login": "octo-user" }] },
       "labels": { "nodes": [{ "name": "enhancement", "color": "a2eeef" }] },
+      "milestone": { "title": "v1.2" },
       "reviewThreads": {
         "nodes": [
           {

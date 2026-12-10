@@ -53,7 +53,7 @@ function openDetail(view, repo, number, cx) {
   view.state.detail = {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
     busy: null, settling: null, opError: "", confirm: null, confirmGen: 0,
-    method: null, methodOpen: false, admin: false, closing: false, openResolved: new Set(),
+    method: null, methodOpen: false, admin: false, closing: false, openResolved: new Set(), openDetails: new Set(),
     expanded: new Set(), logs: new Map(),
   };
   view.state.detailTab = "overview";

@@ -1,12 +1,12 @@
 import { div, svg } from "gpui-kit";
-import { TextView, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { exec, settings, spaces, theme, window } from "herdr";
 import {
   ISSUE_DETAIL_QUERY, avatarColor, detailTabName, detailTabShown, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
   relativeTime, splitRepo, tintBg,
 } from "./model.js";
 import { labelTag } from "./list.js";
-import { button } from "./ui.js";
+import { button, markdownView } from "./ui.js";
 
 const CONFIRM_MS = 5000;
 const DETAIL_INTERVAL = 300000;
@@ -17,7 +17,7 @@ export function initDetailTab(view, p, cx) {
   view.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
   view.state.detail = {
     repo: p.repo, number: p.number, phase: "loading", issue: null, message: "", gen: 0,
-    busy: null, opError: "", confirm: null, confirmGen: 0, closing: false,
+    busy: null, opError: "", confirm: null, confirmGen: 0, closing: false, openDetails: new Set(),
   };
   loadDetail(view, cx);
   cx.timer.every(DETAIL_INTERVAL, (cx) => {
@@ -194,8 +194,8 @@ function avatar(login, size = 20) {
     .text_size(size === 18 ? 9.5 : 10).child((login[0] ?? "?").toUpperCase());
 }
 
-function markdown(id, text) {
-  return TextView.markdown(id, text).selectable(true).text_size(13).line_height("21px");
+function markdown(view, id, text) {
+  return markdownView(id, text, view.state.detail.openDetails);
 }
 
 function none() {
@@ -249,7 +249,7 @@ function comments(view) {
       .child(h_flex().gap(4).text_size(12)
         .child(div().font_medium().child(c.author))
         .child(div().text_color(t.muted).child(`· ${relativeTime(c.createdAt, now)}`)))
-      .child(markdown(`gh-issues-c-${i}`, c.body))
+      .child(markdown(view, `gh-issues-c-${i}`, c.body))
       .child(h_flex().child(button(`gh-issues-reply-${i}`, "Reply",
         { kind: "ghost", h: 22, px: 0, onClick: reply(c) }))));
   // タイムラインの出来事: 「↗ {user} linked #N · 1h」
@@ -330,7 +330,7 @@ export function renderDetail(view, _cx) {
     .child(titleBlock(issue))
     .child(v_flex().id("gh-issues-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(18)
       .child(meta(view))
-      .child(v_flex().gap(8).child(heading("Description")).child(markdown("gh-issues-desc", issue.body)))
+      .child(v_flex().gap(8).child(heading("Description")).child(markdown(view, "gh-issues-desc", issue.body)))
       .when(issue.comments.length + issue.events.length > 0, (el) => el.child(comments(view))))
     .child(footer(view));
 }

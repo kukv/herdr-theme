@@ -190,6 +190,63 @@ export function detailTabShown(spaces, name) {
   return space?.tabs.some((t) => t.active && t.named && t.name === name) ?? false;
 }
 
+// 開き終わりの組になったフェンス (``` か ~~~) の範囲。中の <details> は文字として残す
+function fencedRanges(text) {
+  const ranges = [];
+  let pos = 0;
+  let fence = null;
+  let start = 0;
+  for (const line of text.split("\n")) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (m && fence === null) {
+      fence = m[1];
+      start = pos;
+    } else if (m && m[1][0] === fence[0] && m[1].length >= fence.length) {
+      ranges.push([start, pos + line.length]);
+      fence = null;
+    }
+    pos += line.length + 1;
+  }
+  if (fence !== null) ranges.push([start, text.length]);
+  return ranges;
+}
+
+// Markdown を、ふつうの部分 ({type:"md"}) と一番外側の <details> ({type:"details"}) に分ける。
+// 入れ子の <details> は body に残す。閉じていない <details> はそのまま Markdown として残す
+export function splitDetails(md) {
+  const text = md ?? "";
+  const fences = fencedRanges(text);
+  const tag = /<(\/?)details\b[^>]*>/gi;
+  const out = [];
+  const pushMd = (s) => { if (s.trim() !== "") out.push({ type: "md", text: s }); };
+  let depth = 0;
+  let last = 0;
+  let openAt = 0;
+  let start = 0;
+  let open = false;
+  let m;
+  while ((m = tag.exec(text)) !== null) {
+    const at = m.index;
+    if (fences.some(([s, e]) => at >= s && at < e)) continue;
+    if (m[1] === "") {
+      if (depth === 0) {
+        openAt = at;
+        start = at + m[0].length;
+        open = /\sopen\b/i.test(m[0]);
+      }
+      depth++;
+    } else if (depth > 0 && --depth === 0) {
+      pushMd(text.slice(last, openAt));
+      const inner = text.slice(start, at);
+      const s = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
+      const summary = s ? s[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() : "";
+      out.push({ type: "details", summary: summary || "Details", body: s ? inner.slice(s[0].length) : inner, open });
+      last = at + m[0].length;
+    }
+  }
+  pushMd(text.slice(last));
+  return out;
+}
 // --- end shared ---
 
 export const ISSUE_TABS = [

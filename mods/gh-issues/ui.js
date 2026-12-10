@@ -1,9 +1,38 @@
 import { div, svg } from "gpui-kit";
-import { Input, h_flex, v_flex } from "gpui-base";
+import { Input, TextView, h_flex, v_flex } from "gpui-base";
 import { panes, run, spaces, theme } from "herdr";
 import {
-  detailTabName, detailTabProps, findDetailTab, matchRepos, repoCounts, repoOptions, tintBg, updatedLabel,
+  detailTabName, detailTabProps, findDetailTab, matchRepos, repoCounts, repoOptions, splitDetails, tintBg, updatedLabel,
 } from "./model.js";
+
+function markdownText(id, text) {
+  return TextView.markdown(id, text).selectable(true).text_size(13).line_height("21px");
+}
+
+// Markdown の本文。<details> は「▸ summary」の行にたたみ、押すと開閉する。
+// toggled は <details open> の初期状態から切り替えたものの id の Set
+export function markdownView(id, text, toggled) {
+  const t = theme();
+  const segs = splitDetails(text);
+  if (!segs.some((s) => s.type === "details")) return markdownText(id, text);
+  return v_flex().gap(8).children(segs.map((s, i) => {
+    const key = `${id}-${i}`;
+    if (s.type === "md") return markdownText(key, s.text);
+    const shown = s.open !== toggled.has(key);
+    const row = h_flex().id(`${key}-summary`).gap(6).items_center().cursor_pointer().text_size(13)
+      .hover((st) => st.opacity(0.85))
+      .on_click((_e, cx) => {
+        if (toggled.has(key)) toggled.delete(key);
+        else toggled.add(key);
+        cx.notify();
+      })
+      .child(div().flex_none().w(12).text_color(t.muted).child(shown ? "▾" : "▸"))
+      .child(div().min_w(0).child(s.summary));
+    return v_flex().gap(6).child(row)
+      .when(shown, (el) => el.child(div().ml(5).pl(12).border_l_1().border_color(t.border)
+        .child(markdownView(key, s.body, toggled))));
+  }));
+}
 
 // タブの件数のタグ (角丸 4 の四角)
 export function countTag(text, active) {

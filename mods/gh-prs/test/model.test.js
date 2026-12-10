@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  splitDetails,
   ghCandidates,
   classifyGhError,
   graphqlArgs,
@@ -350,6 +351,7 @@ test("PR_DETAIL_QUERY has required fields", () => {
   for (const s of [
     "viewerPermission", "isCrossRepository", "headRepositoryOwner", "reviewThreads", "statusCheckRollup", "$number:Int!",
     "additions", "deletions", "mergeStateStatus", "commits(last:100){totalCount", "diffHunk", "startedAt", "completedAt",
+    "assignees(first:20){nodes{login}}", "milestone{title}",
   ])
     assert.ok(PR_DETAIL_QUERY.includes(s), s);
   assert.ok(!PR_DETAIL_QUERY.includes("viewerCanMergeAsAdmin"));
@@ -383,6 +385,18 @@ test("parsePrDetail basics", () => {
   assert.deepEqual(d.labels, [{ name: "enhancement", color: "a2eeef" }]);
   assert.deepEqual(d.status, { checks: "failing", review: "changes_requested", conflicts: "clean" });
   assert.equal(d.body, "Adds a cache.");
+});
+
+test("parsePrDetail assignees and milestone", () => {
+  const d = detail();
+  assert.deepEqual(d.assignees, ["octo-user"]);
+  assert.equal(d.milestone, "v1.2");
+  const e = detail((r, pr) => {
+    delete pr.assignees;
+    pr.milestone = null;
+  });
+  assert.deepEqual(e.assignees, []);
+  assert.equal(e.milestone, null);
 });
 
 test("parsePrDetail state", () => {
@@ -1425,4 +1439,35 @@ test("commentCounts: unresolved thread comments plus drafts, per file", () => {
   const drafts = [{ path: "b.js" }, { path: "a.js" }];
   assert.deepEqual(commentCounts(files, threads, drafts), [3, 1]);
   assert.deepEqual(commentCounts(files, [], []), [0, 0]);
+});
+
+test("splitDetails keeps plain markdown as one segment", () => {
+  assert.deepEqual(splitDetails("Hello **world**"), [{ type: "md", text: "Hello **world**" }]);
+  assert.deepEqual(splitDetails(""), []);
+});
+
+test("splitDetails cuts out details with its summary", () => {
+  const md = "Intro\n\n<details>\n<summary>Logs <b>here</b></summary>\n\nbody\n</details>\n\nOutro";
+  assert.deepEqual(splitDetails(md), [
+    { type: "md", text: "Intro\n\n" },
+    { type: "details", summary: "Logs here", body: "\n\nbody\n", open: false },
+    { type: "md", text: "\n\nOutro" },
+  ]);
+});
+
+test("splitDetails reads open, missing summary and nesting", () => {
+  assert.deepEqual(splitDetails("<details open><summary>A</summary>x</details>"),
+    [{ type: "details", summary: "A", body: "x", open: true }]);
+  assert.deepEqual(splitDetails("<DETAILS>x</DETAILS>"),
+    [{ type: "details", summary: "Details", body: "x", open: false }]);
+  const nested = "<details><summary>A</summary><details><summary>B</summary>y</details></details>";
+  assert.deepEqual(splitDetails(nested),
+    [{ type: "details", summary: "A", body: "<details><summary>B</summary>y</details>", open: false }]);
+});
+
+test("splitDetails ignores details in code fences and unclosed details", () => {
+  const fenced = "```html\n<details>x</details>\n```";
+  assert.deepEqual(splitDetails(fenced), [{ type: "md", text: fenced }]);
+  assert.deepEqual(splitDetails("a <details><summary>A</summary>x"),
+    [{ type: "md", text: "a <details><summary>A</summary>x" }]);
 });

@@ -1,32 +1,33 @@
 import { div, svg } from "gpui-kit";
-import { TextView, Textarea, h_flex, v_flex } from "gpui-base";
-import { exec, settings, theme } from "herdr";
+import { TextView, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { exec, settings, spaces, theme, window } from "herdr";
 import {
-  ISSUE_DETAIL_QUERY, avatarColor, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
+  ISSUE_DETAIL_QUERY, avatarColor, detailTabName, detailTabShown, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
   relativeTime, splitRepo, tintBg,
 } from "./model.js";
 import { labelTag } from "./list.js";
-import { button, panelHeader } from "./ui.js";
+import { button } from "./ui.js";
 
 const CONFIRM_MS = 5000;
+const DETAIL_INTERVAL = 300000;
 
-export function openDetail(view, repo, number, cx) {
-  closeDetail(view);
+// メインのタブに開いた Issue の詳細。props は detailTabProps(repo, number)
+export function initDetailTab(view, p, cx) {
+  view.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
+  view.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
   view.state.detail = {
-    repo, number, phase: "loading", issue: null, message: "", gen: 0,
+    repo: p.repo, number: p.number, phase: "loading", issue: null, message: "", gen: 0,
     busy: null, opError: "", confirm: null, confirmGen: 0, closing: false,
   };
-  view.commentBox.set_value("");
-  view.closeBox.set_value("");
   loadDetail(view, cx);
-}
-
-export function closeDetail(view) {
-  view.state.detail = null;
+  cx.timer.every(DETAIL_INTERVAL, (cx) => {
+    if (window()?.visible === false || !detailTabShown(spaces(), detailTabName(p.repo, p.number))) return;
+    if (view.state.detail.busy === null) loadDetail(view, cx);
+  });
 }
 
 // 詳細を取り直す。古い取得の結果は捨てる
-function loadDetail(view, cx) {
+export function loadDetail(view, cx) {
   const d = view.state.detail;
   if (!d) return;
   const gen = ++d.gen;
@@ -133,10 +134,6 @@ function topBar(view) {
   const t = theme();
   const d = view.state.detail;
   return h_flex().flex_none().h(36).px(8).items_center().justify_between()
-    .child(h_flex().id("gh-issues-back").flex_none().h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
-      .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
-      .on_click(act(view, () => closeDetail(view)))
-      .child(svg("mods/gh-issues/chevron-left.svg").size(14)).child("Issues"))
     .child(h_flex().flex_1().min_w(0).gap(4).items_center().justify_end()
       .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted)
         .font_family(String(settings().font_family)).child(d.repo))
@@ -321,12 +318,11 @@ function footer(view) {
     .child(commentBar(view));
 }
 
-// Issue の詳細: 戻る、タイトル、メタ情報、本文、コメント、下部の操作
+// Issue の詳細（メインのタブ）: リポジトリ、タイトル、メタ情報、本文、コメント、下部の操作
 export function renderDetail(view, _cx) {
   const t = theme();
   const d = view.state.detail;
-  const root = v_flex().size_full().bg(t.chrome).text_size(13).text_color(t.foreground)
-    .child(panelHeader(view, { mod: "gh-issues", icon: "issue.svg", title: "Issues" }))
+  const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
     .child(topBar(view));
   if (!d.issue) return root.child(stateMessage(view));
   const issue = d.issue;

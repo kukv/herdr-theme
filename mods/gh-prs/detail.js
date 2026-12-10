@@ -586,7 +586,7 @@ function footer(view) {
 export function renderDetail(view, cx) {
   const t = theme();
   const d = view.state.detail;
-  const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
+  const root = v_flex().size_full().bg(t.chrome).text_size(13).text_color(t.foreground)
     .child(panelHeader(view, { mod: "gh-prs", icon: "pr.svg", title: "Pull requests" }))
     .child(topBar(view));
   if (!d.pr) return root.child(stateMessage(view));

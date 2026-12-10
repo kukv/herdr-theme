@@ -4,9 +4,8 @@ import { checking, exec, home, nextCommand, props, setShared, shared, window } f
 import { makeGh } from "./gh.js";
 import {
   COUNT_QUERY, LIST_QUERY, PR_TABS, fetchLists, normalizeRepo, parseCommand, parseSearchPage,
-  registerPanel, repoOptions, searchQuery,
+  repoOptions, searchQuery,
 } from "./model.js";
-import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
 import { DETAIL_TABS, closeDetail, loadDetail, openDetail, renderDetail } from "./detail.js";
@@ -39,20 +38,16 @@ export default class GhPrs extends View {
       initReviewTab(this, props(), cx);
       return;
     }
-    const panels = registerPanel(shared("workspace.panels"), "gh-prs");
-    if (panels) setShared("workspace.panels", panels);
     this.gh = makeGh({ exec, home: home() });
-    if (props()?.view === "button") {
-      this.fetchCount(cx);
-      cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
-      return;
-    }
     this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
     this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
     this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
     this.repoSearch.on("change", (_e, cx) => cx.notify());
     this.replies = new Map();
     this.refresh(cx);
+    // 左ツールバーのバッジ用の件数。パネルが閉じていてもインスタンスは生きているので、5 分ごとに取り直す
+    this.fetchCount(cx);
+    cx.timer.every(COUNT_INTERVAL, (cx) => this.fetchCount(cx));
     cx.timer.every(LIST_INTERVAL, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
     });
@@ -71,7 +66,7 @@ export default class GhPrs extends View {
     });
   }
 
-  // Review requested の件数だけを取り、shared でボタンに渡す。gh が失敗を返したときは null にしてバッジを消す。
+  // Review requested の件数だけを取り、shared で左ツールバーに渡す。gh が失敗を返したときは null にしてバッジを消す。
   // 例外 (再読み込みでの中断など) のときは何も書かない。失敗したら 30 秒後に 1 度だけ取り直す
   fetchCount(cx, retry = true) {
     if (window()?.visible === false) return;
@@ -156,7 +151,6 @@ export default class GhPrs extends View {
   }
 
   render(cx) {
-    if (props()?.view === "button") return renderButton(this, cx);
     if (props()?.view === "commit") return renderCommitTab(this, cx);
     if (props()?.view === "review") return renderReviewTab(this, cx);
     if (this.state.detail !== null) return renderDetail(this, cx);

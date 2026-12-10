@@ -22,4 +22,26 @@ if [ ! -s "$tmp/gh-prs.txt" ] || ! diff "$tmp/gh-prs.txt" "$tmp/gh-issues.txt" >
   status=1
 fi
 
+# workbench は PR のバッジの件数を自分で取るため、gh-prs の gh.js と model.js の一部を写している（mod の外は import できない）。
+if ! sed 's#"./model.js"#"./gh-model.js"#' mods/gh-prs/gh.js | cmp -s - mods/workbench/gh.js; then
+  echo "check-shared: mods/workbench/gh.js differs from mods/gh-prs/gh.js" >&2
+  status=1
+fi
+# 名前の宣言から、1 行で終わる const ならその行まで、関数なら行頭の } まで。
+extract() {
+  awk -v n="$1" '
+    !on && $0 ~ ("^export (function|const) " n "[ (]") { on = 1; print; if ($0 ~ /;$/) exit; next }
+    on { print; if ($0 ~ /^}/) exit }
+  ' "$2"
+}
+for name in ghCandidates classifyGhError graphqlArgs DEFAULT_EXCLUDE excludeQualifiers searchQuery COUNT_QUERY; do
+  extract "$name" mods/gh-prs/model.js > "$tmp/prs.txt"
+  extract "$name" mods/workbench/gh-model.js > "$tmp/wb.txt"
+  if [ ! -s "$tmp/prs.txt" ] || ! diff "$tmp/prs.txt" "$tmp/wb.txt" > "$tmp/diff.txt"; then
+    echo "check-shared: $name differs between mods/gh-prs/model.js and mods/workbench/gh-model.js" >&2
+    cat "$tmp/diff.txt" >&2
+    status=1
+  fi
+done
+
 exit $status

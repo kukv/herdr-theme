@@ -99,7 +99,7 @@ export function renderList(view, cx) {
   const t = theme();
   const s = view.state;
   const showMenu = view.menuOpen && s.phase === "ready" && s.lists !== null;
-  return v_flex().relative().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
+  return v_flex().relative().size_full().bg(t.chrome).text_size(13).text_color(t.foreground)
     .child(panelHeader(view, { mod: "gh-issues", icon: "issue.svg", title: "Issues" }))
     .child(tabBar(view))
     .child(filterRow(view, "gh-issues"))

@@ -3,12 +3,6 @@ import { Input, h_flex, v_flex } from "gpui-base";
 import { run, theme } from "herdr";
 import { matchRepos, repoCounts, repoOptions, tintBg, updatedLabel } from "./model.js";
 
-// 件数などを載せる小さな丸いラベル
-export function pill(text, bg, fg) {
-  return div().flex_none().px(5).rounded_full().bg(bg).text_color(fg)
-    .text_size(10.5).line_height("15px").font_semibold().child(text);
-}
-
 // タブの件数のタグ (角丸 4 の四角)
 export function countTag(text, active) {
   const t = theme();
@@ -65,7 +59,7 @@ export function panelHeader(view, { mod, icon, title }) {
     .child(iconButton(`${mod}-refresh`, `mods/${mod}/refresh.svg`,
       (_e, cx) => view.refresh(cx), view.loading))
     .child(iconButton(`${mod}-close`, `mods/${mod}/close.svg`,
-      () => run("layout.hide", { id: "panel" })));
+      () => run("layout.hide", { id: "sidebar" })));
 }
 
 function repoChip(view, mod) {

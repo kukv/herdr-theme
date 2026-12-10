@@ -10,10 +10,6 @@ import {
   relativeTime,
   avatarColor,
   tintBg,
-  findNode,
-  isPanelOpen,
-  togglePanelCommands,
-  registerPanel,
   ISSUE_TABS,
   searchQuery,
   excludeQualifiers,
@@ -35,18 +31,6 @@ import {
   mentionReply,
   issueTimeline,
 } from "../model.js";
-
-const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
-const tree = (hidden, active) => ({
-  id: "root",
-  children: [
-    { id: "main", children: [] },
-    { id: "panel", hidden, children: [body(active, [{ id: "files" }, { id: "gh-issues" }])] },
-  ],
-});
-const closedTree = tree(true, "files");
-const filesOpenTree = tree(false, "files");
-const selfOpenTree = tree(false, "gh-issues");
 
 test("ghCandidates", () =>
   assert.deepEqual(ghCandidates("/h"), [
@@ -122,42 +106,6 @@ test("tintBg: #rrggbbaa with a padded alpha byte", () => {
   assert.equal(tintBg("#abc", 1), "#aabbccff");
   assert.equal(tintBg("#e5c07bff", 0.1), "#e5c07b1a");
   assert.equal(tintBg("#E5C07B", 0), "#e5c07b00");
-});
-
-test("findNode searches depth-first", () => {
-  assert.equal(findNode(filesOpenTree, "panel-body").id, "panel-body");
-  assert.equal(findNode(filesOpenTree, "gh-issues").id, "gh-issues");
-  assert.equal(findNode(filesOpenTree, "nope"), null);
-});
-
-test("isPanelOpen", () => {
-  assert.equal(isPanelOpen(closedTree, "gh-issues"), false);
-  assert.equal(isPanelOpen(filesOpenTree, "gh-issues"), false);
-  assert.equal(isPanelOpen(selfOpenTree, "gh-issues"), true);
-  assert.equal(isPanelOpen(tree(true, "gh-issues"), "gh-issues"), false);
-  assert.equal(isPanelOpen({ id: "root", children: [] }, "gh-issues"), false);
-});
-
-test("togglePanelCommands opens when hidden", () =>
-  assert.deepEqual(togglePanelCommands(closedTree, "gh-issues"), [
-    ["layout.select", { stack: "panel-body", child: "gh-issues" }],
-    ["layout.show", { id: "panel" }],
-  ]));
-test("togglePanelCommands switches when another child active", () =>
-  assert.deepEqual(togglePanelCommands(filesOpenTree, "gh-issues"), [
-    ["layout.select", { stack: "panel-body", child: "gh-issues" }],
-    ["layout.show", { id: "panel" }],
-  ]));
-test("togglePanelCommands closes when self active", () =>
-  assert.deepEqual(togglePanelCommands(selfOpenTree, "gh-issues"), [["layout.hide", { id: "panel" }]]));
-test("togglePanelCommands without panel-body", () =>
-  assert.deepEqual(togglePanelCommands({ id: "root", children: [] }, "gh-issues"), []));
-
-test("registerPanel", () => {
-  assert.deepEqual(registerPanel(null, "gh-issues"), ["files", "changes", "gh-issues"]);
-  assert.deepEqual(registerPanel(undefined, "gh-issues"), ["files", "changes", "gh-issues"]);
-  assert.deepEqual(registerPanel(["files"], "gh-issues"), ["files", "gh-issues"]);
-  assert.equal(registerPanel(["files", "gh-issues"], "gh-issues"), null);
 });
 
 const fx = JSON.parse(readFileSync(new URL("./fixtures/search.json", import.meta.url), "utf8"));

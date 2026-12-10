@@ -1,6 +1,6 @@
 # gh-issues
 
-GitHub の Issue を、herdr のタブバーのボタンと右パネルで扱う mod です。データは `gh api graphql` で取得します。
+GitHub の Issue を、herdr の左パネルで扱う mod です。データは `gh api graphql` で取得します。
 
 ## 機能
 
@@ -13,6 +13,8 @@ GitHub の Issue を、herdr のタブバーのボタンと右パネルで扱う
 ## 注意
 
 close とコメントは、実際の GitHub のデータに書き込みます。Close は、2 回目のクリックで確定します。
+
+古い版の標準レイアウトは、共有の `workspace.panels` にまだ `gh-issues` を並べていることがあります。そこでの × は、今は左パネル（`sidebar`）を隠します。
 
 ## 必要なもの
 
@@ -35,7 +37,7 @@ mod は次の場所から `gh` を探し、見つからなければログイン�
 ln -s <repo>/mods/gh-issues ~/.config/herdr-app/mods/gh-issues
 ```
 
-リポジトリ側のファイルを更新したら、パネルとボタンを開き直してください（レイアウトを切り替えるか開き直す）。symlink 経由ではライブリロードが効かないことがあります。レイアウトへの組み込みは [RECIPE.md](RECIPE.md) を見てください。
+リポジトリ側のファイルを更新したら、パネルを開き直してください（レイアウトを切り替えるか開き直す）。symlink 経由ではライブリロードが効かないことがあります。レイアウトへの組み込みは [RECIPE.md](RECIPE.md) を見てください。
 
 ## コマンド
 

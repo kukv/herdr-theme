@@ -33,7 +33,7 @@
 - 設定: `app.settings`。`updates().app` に `available` か `ready` があれば点を出す。
 - Pull requests のバッジ: shared の `gh-prs.reviewCount` が 1 以上の整数のとき。Agents の点: blocked のエージェントが 1 つ以上いるとき。
 - Spaces: クリックで `space.select`、押したまま別の行の上で離すと `space.move`、「+」で `space.new`。右クリックで幅 220px の popup: 名前の入力欄（開いた時点でフォーカス。Enter で `space.rename`。名付けていないスペースは Herdr の名前を placeholder にだけ出す）、6 色（`ansi1`〜`ansi6`。押すと shared の `space.colors` に書く）、Close space（`space.close`）。選択中の行が見える位置までスクロールする。
-- git の情報: スペースのフォルダ（無ければ先頭のターミナルの cwd）で `git rev-parse` と `git rev-list --left-right --count @{u}...HEAD` を実行する。リポジトリ名がスペース名と同じなら省き、main / master とスペース名を含むブランチ名も省く。取り直すのは、最初、スペースの並びやフォルダが変わったとき、タブかエージェントが working から変わったとき、60 秒ごと（ウィンドウが見えているときだけ）。同時に走らせる git は 4 つまで。別のマシンのスペースは見ない。
+- git の情報: 先頭のタブから見て最初のターミナルの今の cwd（無ければスペースの folder。folder は作ったときのフォルダで古いことがある）で `git rev-parse` と `git rev-list --left-right --count @{u}...HEAD` を実行する。リポジトリ名がスペース名と同じなら省き、main / master とスペース名を含むブランチ名も省く。取り直すのは、最初、スペースの並びやフォルダが変わったとき、タブかエージェントが working から変わったとき、60 秒ごと（ウィンドウが見えているときだけ）。同時に走らせる git は 4 つまで。別のマシンのスペースは見ない。
 - Agents: クリックで `pane.focus`。並べ方の切り替えは「By space」（`agents()` の順でスペースごと）と「By priority」（blocked → done → working → idle、同じなら新しい順）。選んだ並べ方は `localStorage` の `agents.sort` に残る。経過時間は 60 秒ごとに描き直す。
 
 ## Built from

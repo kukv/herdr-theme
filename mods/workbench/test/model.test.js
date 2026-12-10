@@ -37,6 +37,11 @@ test("panelState", () => {
   assert.deepEqual(panelState({ id: "root", children: [] }), { open: false, active: null, present: false });
 });
 
+test("panelState は hidden が無い sidebar を開いているとみなす", () => {
+  const tree = { id: "root", children: [{ id: "sidebar", children: [{ id: "sidebar-body", active: "spaces", children: [] }] }] };
+  assert.deepEqual(panelState(tree), { open: true, active: "spaces", present: true });
+});
+
 test("findNode", () => {
   const tree = layout(false, "spaces");
   assert.equal(findNode(tree, "sidebar-body").active, "spaces");

@@ -1,12 +1,16 @@
 import { View, div } from "gpui-kit";
 import { props } from "herdr";
 
-// role（top / rail / spaces / agents）ごとの描画は、各ファイルが増えたらここに足す。
+// role（top / rail / spaces / agents）と menu（machines / space）ごとの描画は、各ファイルが増えたらここに足す。
 const ROLES = {};
+const MENUS = {};
+
+const pick = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null);
 
 export default class Workbench extends View {
   render(cx) {
-    const draw = ROLES[props()?.role];
+    const p = props();
+    const draw = p?.menu ? pick(MENUS, p.menu) : pick(ROLES, p?.role);
     return draw ? draw(this, cx) : div();
   }
 }

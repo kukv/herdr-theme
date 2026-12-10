@@ -1,16 +1,15 @@
 import { View } from "gpui-kit";
-import { InputState, TextareaState } from "gpui-base";
-import { checking, exec, home, nextCommand, props, setShared, shared, window } from "herdr";
+import { InputState } from "gpui-base";
+import { checking, exec, home, nextCommand, props, run, setShared, shared, window } from "herdr";
 import { makeGh } from "./gh.js";
 import {
   COUNT_QUERY, LIST_QUERY, PR_TABS, fetchLists, normalizeRepo, parseCommand, parseSearchPage,
   repoOptions, searchQuery,
 } from "./model.js";
 import { renderList } from "./list.js";
-import { closeRepoMenu } from "./ui.js";
-import { DETAIL_TABS, closeDetail, loadDetail, openDetail, renderDetail } from "./detail.js";
+import { closeRepoMenu, openDetailTab } from "./ui.js";
+import { DETAIL_TABS, initDetailTab, loadDetail, renderDetail, selectDetailTab } from "./detail.js";
 import { initCommitTab, renderCommitTab } from "./commit.js";
-import { initReviewTab, renderReviewTab } from "./review.js";
 
 const COUNT_INTERVAL = 300000;
 const RETRY_DELAY = 30000;
@@ -33,17 +32,17 @@ export default class GhPrs extends View {
       initCommitTab(this, props(), cx);
       return;
     }
-    if (props()?.view === "review") {
+    // 詳細のタブ（古いレビューのタブ view: "review" も詳細のタブとして開く）
+    if (props()?.view === "detail" || props()?.view === "review") {
+      this.isDetail = true;
       this.gh = makeGh({ exec, home: home() });
-      initReviewTab(this, props(), cx);
+      initDetailTab(this, props(), cx);
+      this.listen(cx);
       return;
     }
     this.gh = makeGh({ exec, home: home() });
-    this.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
-    this.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
     this.repoSearch = InputState.new({ placeholder: "Filter repositories…" });
     this.repoSearch.on("change", (_e, cx) => cx.notify());
-    this.replies = new Map();
     this.refresh(cx);
     // 左ツールバーのバッジ用の件数。パネルが閉じていてもインスタンスは生きているので、5 分ごとに取り直す
     this.fetchCount(cx);
@@ -55,6 +54,10 @@ export default class GhPrs extends View {
     cx.timer.every(LABEL_INTERVAL, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });
+    this.listen(cx);
+  }
+
+  listen(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -84,9 +87,11 @@ export default class GhPrs extends View {
 
   // 一覧を取り直す。取得中に来た更新は、今の取得が終わってから 1 回だけ取り直す（古い結果で終わらないため）
   refresh(cx) {
-    // 詳細を開いている間は詳細も取り直す（他で merge された PR の表示を更新するため）。書き込みや settle の最中は触らない
-    const d = this.state.detail;
-    if (d && d.busy === null) loadDetail(this, cx);
+    // 詳細のタブでは、merge / close のあとに一覧へ取り直しを頼む（表示中のコピーに届き、このタブ自身にも届く）
+    if (this.isDetail) {
+      run("gh-prs.refresh");
+      return;
+    }
     if (this.loading) {
       this.pending = true;
       return;
@@ -129,31 +134,31 @@ export default class GhPrs extends View {
     });
   }
 
-  openDetail(repo, number, cx) {
+  // 一覧の行から、詳細をメインのタブで開く（同じタブがあればそれを選ぶ）
+  openDetail(repo, number, _cx) {
     closeRepoMenu(this);
-    openDetail(this, repo, number, cx);
+    openDetailTab("gh-prs", repo, number);
   }
 
   handleCommand(s, cx) {
     const c = parseCommand(s);
     if (!c) return;
+    if (this.isDetail) {
+      // refresh は取り直すだけにする（ここで run("gh-prs.refresh") を送ると自分に届き続ける）
+      const d = this.state.detail;
+      if (c.kind === "refresh" && d?.busy === null) loadDetail(this, cx);
+      else if (c.kind === "tab" && DETAIL_TABS.some((t) => t.key === c.name)) selectDetailTab(this, c.name, cx);
+      return;
+    }
     if (c.kind === "refresh") this.refresh(cx);
     else if (c.kind === "tab") {
-      // 詳細を開いているときは詳細のタブ、そうでなければ一覧のタブを切り替える
-      if (this.state.detail && DETAIL_TABS.some((t) => t.key === c.name)) {
-        this.state.detailTab = c.name;
-      } else if (PR_TABS.some((t) => t.key === c.name)) {
-        this.state.tab = c.name;
-        closeDetail(this);
-      }
+      if (PR_TABS.some((t) => t.key === c.name)) this.state.tab = c.name;
     } else if (c.kind === "open") this.openDetail(c.repo, c.number, cx);
-    else if (c.kind === "back") closeDetail(this);
   }
 
   render(cx) {
     if (props()?.view === "commit") return renderCommitTab(this, cx);
-    if (props()?.view === "review") return renderReviewTab(this, cx);
-    if (this.state.detail !== null) return renderDetail(this, cx);
+    if (this.isDetail) return renderDetail(this, cx);
     return renderList(this, cx);
   }
 }

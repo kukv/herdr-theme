@@ -1,18 +1,20 @@
 import { div, svg } from "gpui-kit";
-import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
-import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
+import { InputState, ScrollHandle, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
+import { exec, openOverlay, panes, run, settings, spaces, theme, window } from "herdr";
 import {
   PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
   groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, opSettled, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
-  rerunFailedArgs, reviewTabProps, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  rerunFailedArgs, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
-import { button, countTag, panelHeader } from "./ui.js";
+import { initReviewTab, renderReviewBody } from "./review.js";
+import { button, countTag } from "./ui.js";
 
 export const DETAIL_TABS = [
   { key: "overview", label: "Overview" },
   { key: "commits", label: "Commits" },
   { key: "checks", label: "Checks" },
+  { key: "review", label: "Review" },
 ];
 const CONFIRM_MS = 5000;
 const LOG_TIMEOUT = 60000;
@@ -20,9 +22,33 @@ const LOG_LINES = 200;
 const LOG_LINE_PX = 18;
 const LOG_MAX_PX = 320;
 const FETCH_TIMEOUT = 60000;
+const DETAIL_INTERVAL = 300000;
 
-export function openDetail(view, repo, number, cx) {
-  closeDetail(view);
+// メインのタブに開いた PR の詳細。props は detailTabProps(repo, number)。古いレビューのタブ（view: "review"）は Review タブで始める
+export function initDetailTab(view, p, cx) {
+  view.state.detail = null;
+  view.commentBox = TextareaState.new({ placeholder: "Leave a comment…", rows: 4 });
+  view.closeBox = TextareaState.new({ placeholder: "Why is this being closed?", rows: 3 });
+  view.replies = new Map();
+  openDetail(view, p.repo, p.number, cx);
+  if (p.view === "review") selectDetailTab(view, "review", cx);
+  cx.timer.every(DETAIL_INTERVAL, (cx) => {
+    if (window()?.visible !== false && view.state.detail?.busy === null) loadDetail(view, cx);
+  });
+}
+
+// Review タブは OPEN の PR だけに出す（読み込み前は出しておき、読めてから決める）
+function hasTab(pr, key) {
+  return key !== "review" || pr === null || pr.state === "OPEN";
+}
+
+export function selectDetailTab(view, key, cx) {
+  if (!DETAIL_TABS.some((t) => t.key === key) || !hasTab(view.state.detail?.pr ?? null, key)) return;
+  view.state.detailTab = key;
+  if (key === "review" && !view.review) initReviewTab(view, { repo: view.state.detail.repo, number: view.state.detail.number }, cx);
+}
+
+function openDetail(view, repo, number, cx) {
   view.state.detail = {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
     busy: null, settling: null, opError: "", confirm: null, confirmGen: 0,
@@ -30,16 +56,7 @@ export function openDetail(view, repo, number, cx) {
     expanded: new Set(), logs: new Map(),
   };
   view.state.detailTab = "overview";
-  view.commentBox.set_value("");
-  view.closeBox.set_value("");
   loadDetail(view, cx);
-}
-
-export function closeDetail(view) {
-  for (const log of view.state.detail?.logs.values() ?? []) log.scroll?.release();
-  view.state.detail = null;
-  for (const s of view.replies.values()) s.release();
-  view.replies.clear();
 }
 
 // 入力欄をスレッドごとに用意し、なくなったスレッドの分は解放する
@@ -290,10 +307,6 @@ function topBar(view) {
   const t = theme();
   const d = view.state.detail;
   return h_flex().flex_none().h(36).px(8).items_center().justify_between()
-    .child(h_flex().id("gh-prs-back").flex_none().h(28).px(6).gap(4).rounded(6).items_center().cursor_pointer()
-      .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover))
-      .on_click(act(view, () => closeDetail(view)))
-      .child(svg("mods/gh-prs/chevron-left.svg").size(14)).child("Pull requests"))
     .child(h_flex().flex_1().min_w(0).gap(4).items_center().justify_end()
       .child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted)
         .font_family(String(settings().font_family)).child(d.repo))
@@ -329,14 +342,7 @@ function titleBlock(view, pr) {
     .child(h_flex().gap(8)
       .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
         .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
-      { h: 28, px: 10, kind: "primary", disabled: d.busy !== null, onClick: act(view, (_e, cx) => openWorktree(view, cx)) }))
-      .when(pr.state === "OPEN", (el) => el.child(button("gh-prs-review", "Review",
-        {
-          h: 28, px: 10,
-          onClick: act(view, () => run("tab.new", {
-            name: `#${pr.number} review`, mod: "gh-prs", props: reviewTabProps(d.repo, pr.number),
-          })),
-        }))));
+      { h: 28, px: 10, kind: "primary", disabled: d.busy !== null, onClick: act(view, (_e, cx) => openWorktree(view, cx)) })));
 }
 
 // タブの件数: Commits はコミット数、Checks は passed/total（失敗があれば赤）
@@ -357,13 +363,13 @@ function tabs(view) {
   const cur = view.state.detailTab;
   const pr = view.state.detail.pr;
   return h_flex().flex_none().gap(18).px(14).border_b_1().border_color(t.border).children(
-    DETAIL_TABS.map((dt) => {
+    DETAIL_TABS.filter((dt) => hasTab(pr, dt.key)).map((dt) => {
       const on = dt.key === cur;
       const count = tabCount(pr, dt.key, on);
       return h_flex().id(`gh-prs-dtab-${dt.key}`).h(38).px(1).gap(6).items_center().cursor_pointer()
         .text_size(12.5).border_b(2).border_color(on ? t.foreground : t.surface)
         .text_color(on ? t.foreground : t.muted)
-        .on_click(act(view, () => { view.state.detailTab = dt.key; }))
+        .on_click(act(view, (_e, cx) => selectDetailTab(view, dt.key, cx)))
         .child(dt.label)
         .when(count !== null, (el) => el.child(count));
     }));
@@ -582,20 +588,26 @@ function footer(view) {
     .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)));
 }
 
-// PR の詳細: 戻る、タイトル、タブ、中身、下部の操作
+// PR の詳細（メインのタブ）: リポジトリ、タイトル、タブ、中身、下部の操作
 export function renderDetail(view, cx) {
   const t = theme();
   const d = view.state.detail;
-  const root = v_flex().size_full().bg(t.chrome).text_size(13).text_color(t.foreground)
-    .child(panelHeader(view, { mod: "gh-prs", icon: "pr.svg", title: "Pull requests" }))
+  const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
     .child(topBar(view));
   if (!d.pr) return root.child(stateMessage(view));
+  // merge / close されて Review タブが消えたら Overview に戻す
+  if (!hasTab(d.pr, view.state.detailTab)) view.state.detailTab = "overview";
+  const cur = view.state.detailTab;
+  root.child(titleBlock(view, d.pr)).child(tabs(view));
+  if (cur === "review") {
+    return root
+      .child(v_flex().flex_1().min_h(0).child(renderReviewBody(view, cx)))
+      .child(footer(view));
+  }
   return root
-    .child(titleBlock(view, d.pr))
-    .child(tabs(view))
     .child(v_flex().id("gh-prs-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14)
-      .when(view.state.detailTab === "overview", (el) => el.child(renderOverview(view, cx)))
-      .when(view.state.detailTab === "commits", (el) => el.child(renderCommits(d.pr)))
-      .when(view.state.detailTab === "checks", (el) => el.child(renderChecks(view))))
+      .when(cur === "overview", (el) => el.child(renderOverview(view, cx)))
+      .when(cur === "commits", (el) => el.child(renderCommits(d.pr)))
+      .when(cur === "checks", (el) => el.child(renderChecks(view))))
     .child(footer(view));
 }

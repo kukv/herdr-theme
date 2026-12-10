@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { Radio, ScrollHandle, Textarea, TextareaState, VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
-import { exec, settings, setShared, shared, theme } from "herdr";
+import { settings, setShared, shared, theme } from "herdr";
 import { diffViewWidth, renderDiffList, scrollToFile } from "./diff.js";
 import { renderTree, treeToggle } from "./tree.js";
 import { loadErrorView, loadingView } from "./card.js";
@@ -15,7 +15,7 @@ const FILES_TIMEOUT = 60000;
 const CONFIRM_MS = 5000;
 const EVENT_LABELS = { COMMENT: "Comment", APPROVE: "Approve", REQUEST_CHANGES: "Request changes" };
 
-// herdr のメインのタブに開く PR のレビューの画面。props は reviewTabProps(repo, number)
+// PR の詳細のタブの Review。Review タブを最初に開いたときに始める
 export function initReviewTab(view, p, cx) {
   view.review = {
     repo: p.repo, number: p.number, phase: "loading", message: "", gen: 0,
@@ -279,21 +279,15 @@ function header(view) {
   const r = view.review;
   const h = r.head;
   const n = r.files.length;
-  return v_flex().flex_none().px(16).pt(14).pb(12).gap(6).border_b_1().border_color(t.border)
-    .child(h_flex().gap(8).items_center()
-      .child(div().flex_1().min_w(0).text_size(16).font_semibold().line_height("23px").truncate()
-        .child(`#${h.number} ${h.title}`))
-      .child(h_flex().id("gh-prs-review-browser").flex_none().size(28).rounded(6).items_center().justify_center()
-        .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
-        .on_click(() => exec("open", [h.url]).catch(() => {}))
-        .child(svg("mods/gh-prs/external.svg").size(13)))
-      .child(treeToggle(r.tree, "gh-prs-review")))
-    .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
-      .child(div().min_w(0).truncate().font_family(String(settings().font_family)).child(r.repo))
-      .child(div().flex_1())
-      .child(div().child(`${n} file${n === 1 ? "" : "s"}`))
-      .child(div().text_color(t.ansi2).child(`+${h.additions}`))
-      .child(div().text_color(t.ansi1).child(`−${h.deletions}`)));
+  // タイトルとブラウザのボタンは詳細の見出しにあるので、ここはファイル数とツリーの開閉だけ
+  return h_flex().flex_none().px(16).py(6).gap(6).items_center().text_size(12).text_color(t.muted)
+    .border_b_1().border_color(t.border)
+    .child(div().min_w(0).truncate().font_family(String(settings().font_family)).child(r.repo))
+    .child(div().flex_1())
+    .child(div().child(`${n} file${n === 1 ? "" : "s"}`))
+    .child(div().text_color(t.ansi2).child(`+${h.additions}`))
+    .child(div().text_color(t.ansi1).child(`−${h.deletions}`))
+    .child(treeToggle(r.tree, "gh-prs-review"));
 }
 
 function notice(text, color) {
@@ -519,7 +513,7 @@ function inSelection(r, row) {
 }
 
 // レビューの画面: 見出し、左にファイルのツリー、右に変更ファイルの diff（仮想リスト）、下に入力欄と送信バー
-export function renderReviewTab(view, _cx) {
+export function renderReviewBody(view, _cx) {
   const t = theme();
   const r = view.review;
   const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);

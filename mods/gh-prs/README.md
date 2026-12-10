@@ -7,7 +7,8 @@ GitHub の Pull Request を、herdr の左パネルで扱う mod です。デー
 - 一覧: Created / Assigned / Review requested の 3 タブ。open で archived でないものだけを出します。絞り込みは Repository のみです。
 - 除外: 既定で `bright-room-sandbox` の owner を一覧と件数から外します（検索に `-user:bright-room-sandbox` を足します）。変える場合は shared の `gh.exclude`（`{ "owners": ["owner1", "owner2"] }`）を設定します。空の `owners` なら除外しません。未設定や `null` のときは既定の除外を使います。
 - バッジ: Review requested の件数を shared の `gh-prs.reviewCount` に書きます。左ツールバーのボタンが読んで表示します。このパネルは最初に表示されてから 5 分ごとに更新し、まだ開いていない間は workbench の左ツールバーが同じ検索で件数を取ります。
-- 詳細は Overview / Commits / Checks の 3 画面です。
+- 詳細: 一覧の行を押すと、herdr のメインの領域（ターミナルと同じ）に `owner/repo#N` という名前のタブで詳細を開きます。左パネルは一覧のままです。同じ名前で中身が gh-prs のタブがあれば（別のスペースでも）、新しく開かずにそのタブを選びます。タブの名前を変えると別のタブとして扱います。
+- 詳細のタブは Overview / Commits / Checks / Review の 4 画面です。Review は OPEN の PR だけに出し、merge / close されたら Overview に戻ります。詳細のタブは表示中は 5 分ごとに取り直します。
   - Overview: メタ情報、本文、会話、レビュースレッド、コメント入力。
   - マージ: リポジトリが許可している方式から選べます。`--admin` は権限があるときだけ使えます。
   - Close: コメントを付けて閉じられます。
@@ -17,7 +18,7 @@ GitHub の Pull Request を、herdr の左パネルで扱う mod です。デー
   - Open in worktree: タイトルの下（「… into main from xxx」の行の下）のボタンで、PR のブランチを worktree で開きます。状態によらず出します。fork の PR は `pr-<N>` として fetch します。
   - Commits: コミットを押すと、herdr のメインのタブにそのコミットの diff を開きます。左に変更ファイルのツリー（ディレクトリは開閉でき、ヘッダのアイコンでツリーごと隠せます）、右に行番号付きの diff です。ファイルの見出しは、横にスクロールしても動きません。
   - Checks: 失敗したジョブのログを末尾から表示し、失敗したジョブだけ再実行できます。
-- レビュー: OPEN の PR の詳細で Review を押すと、herdr のメインのタブにレビューの画面を開きます。
+- レビュー: OPEN の PR の詳細の Review タブです。変更ファイルは Review タブを最初に開いたときに取ります。以前の版で開いた `#N review` のタブは、再起動後は詳細のタブとして Review を選んだ状態で開きます。
   - 左に変更ファイルのツリー（ファイルごとのコメント数を出します）、右に行番号付きの diff。行をクリックすると diff の列の下（送信バーの上）に入力欄が開き、Add comment で書き溜めます。書き溜めは行の下に出て、クリックすると下部の欄で編集（Save）・削除（Delete）できます。
   - 下部の送信バーで、判定（Comment / Approve / Request changes）と本文を付けて Submit review で送ります。自分の PR では Comment だけです（GitHub が自分の PR の Approve / Request changes を受け付けないため）。書き溜めがあるときは Discard review で全部取り下げられます（2 回目のクリックで確定）。
   - 送信済みのスレッドをクリックすると、下部の欄から返信できます。返信は Reply を押した時点で GitHub に送ります。
@@ -45,7 +46,7 @@ merge、close、コメント、返信、resolve、再実行、レビューの送
 
 - 複数行のコメント：行をクリックしてから、Shift を押しながら同じファイルの別の行をクリックすると、その間を範囲にする（クリックの順によらず上の行が始まり）。選んだ行は色を付ける。hunk をまたぐ範囲は GitHub が受け付けないので、そのときはクリックした行だけを選び直す。書き溜めには「Lines N–M」と出す。編集で開いた書き溜めは範囲を保ち、Shift での広げ直しはしない。
 
-- レビューのタブの見出しは 2 行にする（1 行目に #N とタイトル、2 行目にリポジトリとファイル数・+N −N）。
+- Review タブの見出しは 1 行にする（リポジトリ、ファイル数・+N −N、ツリーを隠すボタン）。#N とタイトル、ブラウザのボタンは詳細の見出しにあるので出さない。
 - 書き溜めは、spec の図の [💬 1] のバッジではなく、その行の下に「Pending」と本文をそのまま出す。
 - ファイルごと PR から消えた書き溜めは、diff に場所がないので、ツリーと diff の上にまとめて出す（ここには Delete のボタンを置く）。
 - 書き溜めの編集では、入力欄のボタンを Add comment ではなく Save にする。
@@ -95,7 +96,8 @@ ln -s <repo>/mods/gh-prs ~/.config/herdr-app/mods/gh-prs
 
 ```sh
 herdr-app do gh-prs.refresh
-herdr-app do gh-prs.tab:created       # created | assigned | review
-herdr-app do gh-prs.open:<owner>/<repo>#<number>
-herdr-app do gh-prs.back
+herdr-app do gh-prs.tab:created       # 一覧: created | assigned | review、詳細のタブ: overview | commits | checks | review
+herdr-app do gh-prs.open:<owner>/<repo>#<number>   # 詳細のタブを開く（あれば選ぶ）
 ```
+
+コマンドは表示中のコピーに届きます。`tab:review` は一覧（Review requested）と詳細のタブ（Review）の両方に効きます。詳細のタブは `refresh` で詳細を取り直します。

@@ -29,13 +29,13 @@ function searchBox(t) {
     .when(shortcut, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(shortcut))));
 }
 
-function programIcon(pane, color) {
+export function programIcon(pane, color) {
   const p = pane?.program;
   if (!p?.icon) return null;
   return p.tint ? svg(p.icon).size(14).text_color(color) : image(p.icon).size(14);
 }
 
-function statusMark(status, t) {
+export function statusMark(status, t) {
   if (status === "working") return svg(SPINNER).size(12).text_color(t.working).spin(900);
   if (status === "blocked" || status === "done") return div().flex_none().size(6).rounded(3).bg(t[status]);
   return null;

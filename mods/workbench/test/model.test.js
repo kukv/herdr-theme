@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  agentsDot, dropMove, findNode, formatShortcut, machineCommand, panelState, prBadge, reviewCount, toggleCommands,
+  agentsDot, dropMove, findNode, formatShortcut, machineCommand, panelState, prBadge, reviewCount, tabsStart, toggleCommands,
 } from "../model.js";
 
 const layout = (hidden, active) => ({
@@ -113,4 +113,34 @@ test("dropMove", () => {
   assert.equal(dropMove(["a", "b"], "a", "a"), null);
   assert.equal(dropMove(["a", "b"], "a", null), null);
   assert.equal(dropMove(["a", "b"], "x", "b"), null);
+});
+
+const body = (sidebarHidden, sidebarPx) => ({
+  id: "root",
+  children: [{ id: "top-bar" }, {
+    id: "body",
+    children: [
+      { id: "toolbar", size: { px: 44 } },
+      { id: "sidebar", hidden: sidebarHidden, size: { px: sidebarPx } },
+      { id: "work" },
+    ],
+  }],
+});
+
+test("タブは左パネルの右端から始まる", () => {
+  assert.equal(tabsStart(body(false, 300)), 344);
+  assert.equal(tabsStart(body(false, 520)), 564);
+});
+
+test("左パネルを閉じているときは検索ボックスの後ろから始まる", () => {
+  assert.equal(tabsStart(body(true, 300)), 294);
+});
+
+test("左パネルが検索ボックスより狭いときも検索ボックスに重ならない", () => {
+  assert.equal(tabsStart(body(false, 100)), 294);
+});
+
+test("左パネルが無いレイアウトでは検索ボックスの後ろから始まる", () => {
+  assert.equal(tabsStart({ id: "root", children: [] }), 294);
+  assert.equal(tabsStart(null), 294);
 });

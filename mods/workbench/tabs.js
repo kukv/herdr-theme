@@ -1,7 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { ScrollHandle, h_flex } from "gpui-base";
 import { keys, layout, openOverlay, panes, run, spaces, theme, window } from "herdr";
-import { dropMove, formatShortcut, panelState, toggleCommands } from "./model.js";
+import { dropMove, formatShortcut, panelState, tabsStart, toggleCommands } from "./model.js";
 import { tabLabel } from "./tabs-model.js";
 
 const SPINNER = "mods/workspace-chrome/spinner.svg";
@@ -140,9 +140,12 @@ export function renderTop(view, _cx) {
     if (activeIndex >= 0) view.tabScroll.scroll_to_item(activeIndex);
   }
 
-  const state = panelState(layout());
-  return h_flex().size_full().h(46).pl(76).pr(10).gap(8).items_center().bg(t.chrome)
-    .child(searchBox(t))
+  const tree = layout();
+  const state = panelState(tree);
+  // 検索ボックスの区画をタブの開始位置までのばす（後ろの gap 8 の分だけ短く）。
+  const lead = h_flex().flex_none().w(tabsStart(tree) - 8).pl(76).items_center().child(searchBox(t));
+  return h_flex().size_full().h(46).pr(10).gap(8).items_center().bg(t.chrome)
+    .child(lead)
     .child(strip)
     .child(newButton(t))
     .child(div().flex_1())

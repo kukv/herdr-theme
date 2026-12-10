@@ -325,7 +325,7 @@ function footer(view) {
 export function renderDetail(view, _cx) {
   const t = theme();
   const d = view.state.detail;
-  const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground)
+  const root = v_flex().size_full().bg(t.chrome).text_size(13).text_color(t.foreground)
     .child(panelHeader(view, { mod: "gh-issues", icon: "issue.svg", title: "Issues" }))
     .child(topBar(view));
   if (!d.issue) return root.child(stateMessage(view));

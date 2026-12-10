@@ -6,8 +6,8 @@ import {
 } from "herdr";
 import { makeGit } from "./git.js";
 import {
-  activeRow, addFolder, cleanFolders, dropFolder, dropSpace, folderOrder, gitFolder, gitTail, gitWatch, needsRefresh,
-  orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
+  activeRow, addFolder, cleanFolders, dropFolder, dropSpace, folderOrder, folderRenameField, gitFolder, gitTail,
+  gitWatch, needsRefresh, orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
 } from "./spaces-model.js";
 
 const GIT_INTERVAL = 60_000;
@@ -280,7 +280,7 @@ export function renderSpaceMenu(view, _cx) {
 export function initFolderMenu(view) {
   const id = props().folder;
   const folder = currentFolders().find((f) => f.id === id);
-  view.renameBox = InputState.new({ placeholder: "Folder name", value: folder?.name ?? "" });
+  view.renameBox = InputState.new(folderRenameField(folder));
   view.renameBox.on("submit", () => {
     const name = view.renameBox.value().trim();
     saveFolders(patchFolder(currentFolders(), id, { name: name || "Folder" }));

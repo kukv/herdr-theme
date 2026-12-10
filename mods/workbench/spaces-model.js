@@ -113,9 +113,11 @@ function moveTo(list, from, to) {
 
 // スペースをドラッグして離した結果。target は { folder } / { space } / { end: true }。
 // order は herdr 本体の並びの目標（フォルダ順に中、その後に外）。何も変わらないなら null。
-export function dropSpace(spaces, folders, from, target) {
+export function dropSpace(spaces, stored, from, target) {
   const all = spaces.map((s) => s.id);
   if (!all.includes(from) || target.space === from) return null;
+  // 閉じられたスペースの id が残っていると herdr の並びの目標がずれるので、先に取り除く。
+  const folders = cleanFolders(stored, all);
   const owner = (id) => folders.find((f) => f.spaces.includes(id)) ?? null;
   const looseOf = (fs) => all.filter((id) => !fs.some((f) => f.spaces.includes(id)));
   const source = owner(from);
@@ -166,15 +168,20 @@ export function folderOrder(spaces, folders) {
 export function orderMoves(current, desired) {
   const list = [...current];
   const moves = [];
-  desired.forEach((id, i) => {
+  desired.filter((id) => current.includes(id)).forEach((id, i) => {
     if (list[i] === id) return;
     const from = list.indexOf(id);
-    if (from < 0) return;
     list.splice(from, 1);
     list.splice(i, 0, id);
     moves.push({ id, index: i + 1 });
   });
   return moves;
+}
+
+// フォルダのメニューの名前の欄。既定の名前のままなら欄は空にし、そのまま打てば名前になるようにする。
+export function folderRenameField(folder) {
+  const name = folder?.name;
+  return { placeholder: "Folder", value: name && name !== "Folder" ? name : "" };
 }
 
 export function addFolder(folders, id) {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   activeRow, addFolder, cleanFolders, dropFolder, dropSpace, folderOrder, gitFolder, gitTail, gitWatch, needsRefresh,
-  orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
+  folderRenameField, orderMoves, patchFolder, readFolders, removeFolder, spaceMark, visibleRows,
 } from "../spaces-model.js";
 
 test("gitTail: worktree はブランチを省き、ahead を出す", () => {
@@ -177,6 +177,26 @@ test("orderMoves: 目標どおりなら空、違えば 1 始まりの位置で�
   assert.deepEqual(orderMoves(["a", "b", "c"], ["c", "a", "b"]), [{ id: "c", index: 1 }]);
   assert.deepEqual(orderMoves(["a", "b", "c", "d"], ["b", "d", "a", "c"]),
     [{ id: "b", index: 1 }, { id: "d", index: 2 }]);
+});
+
+test("dropSpace: フォルダに閉じたスペースの id が残っていても、目標どおりなら move を出さない", () => {
+  const spaces = [S("A"), S("B"), S("C")];
+  const folders = readFolders([{ id: "f", spaces: ["X", "A"] }]);
+  const r = dropSpace(spaces, folders, "A", { folder: "f" });
+  assert.deepEqual(r.order, ["A", "B", "C"]);
+  assert.deepEqual(orderMoves(["A", "B", "C"], r.order), []);
+  const c = dropSpace(spaces, folders, "C", { space: "B" });
+  assert.deepEqual(orderMoves(["A", "B", "C"], c.order), [{ id: "C", index: 2 }]);
+});
+
+test("orderMoves: current に無い id は目標から除いて数える", () => {
+  assert.deepEqual(orderMoves(["A", "B", "C"], ["X", "A", "B", "C"]), []);
+});
+
+test("folderRenameField: 既定の名前のままなら欄は空で placeholder に出す", () => {
+  assert.deepEqual(folderRenameField({ name: "Folder" }), { placeholder: "Folder", value: "" });
+  assert.deepEqual(folderRenameField({ name: "Work" }), { placeholder: "Folder", value: "Work" });
+  assert.deepEqual(folderRenameField(undefined), { placeholder: "Folder", value: "" });
 });
 
 test("addFolder / patchFolder / removeFolder", () => {

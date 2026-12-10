@@ -181,16 +181,32 @@ export function updatedLabel(iso, now) {
   return r === "now" ? "Updated just now" : `Updated ${r} ago`;
 }
 
+// 一覧から外す owner。設定（shared の gh.exclude）がなければ既定を使う
+export const DEFAULT_EXCLUDE = { owners: ["bright-room-sandbox"] };
+
+// 検索に足す除外条件（先頭に空白付き）。owner は trim 後に空でなく空白を含まない文字列だけ使う。
+// shared() は未設定のキーに null を返すので、null も undefined と同じく既定を使う
+export function excludeQualifiers(exclude) {
+  const owners = (exclude ?? DEFAULT_EXCLUDE).owners;
+  if (!Array.isArray(owners)) return "";
+  return owners
+    .filter((o) => typeof o === "string")
+    .map((o) => o.trim())
+    .filter((o) => o !== "" && !/\s/.test(o))
+    .map((o) => ` -user:${o}`)
+    .join("");
+}
+
 // --- end shared ---
 
 export const PR_TABS = [
-  { key: "mine", label: "Mine", qualifier: "author:@me" },
+  { key: "created", label: "Created", qualifier: "author:@me" },
   { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
   { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
 ];
 
-export function searchQuery(qualifier) {
-  return "is:pr is:open archived:false " + qualifier;
+export function searchQuery(qualifier, exclude = DEFAULT_EXCLUDE) {
+  return "is:pr is:open archived:false " + qualifier + excludeQualifiers(exclude);
 }
 
 // 一覧の右の列に出すチェックの数値。失敗があれば ✕、保留があれば ●、ほかは ✓
@@ -207,10 +223,10 @@ const DECISION_BADGES = {
   APPROVED: { text: "Approved", tone: "ok" },
 };
 
-// 一覧の 2 行目のバッジ。Draft が先。Mine ではレビューの状態、ほかのタブでは作成者
+// 一覧の 2 行目のバッジ。Draft が先。Created ではレビューの状態、ほかのタブでは作成者
 export function rowBadge(row, tab) {
   if (row.isDraft) return { text: "Draft", tone: "mute" };
-  if (tab !== "mine") return { text: `by ${row.author}`, tone: "mute" };
+  if (tab !== "created") return { text: `by ${row.author}`, tone: "mute" };
   return DECISION_BADGES[row.reviewDecision] ?? null;
 }
 
@@ -246,7 +262,7 @@ export function parseSearchPage(data) {
   return { count: s.issueCount, rows, next: s.pageInfo.hasNextPage ? s.pageInfo.endCursor : null };
 }
 
-export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
+export const PR_DETAIL_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed viewerPermission pullRequest(number:$number){id number title url state isDraft body author{login} headRefName baseRefName isCrossRepository headRepositoryOwner{login} headRepository{nameWithOwner} mergeable mergeStateStatus reviewDecision additions deletions reviewRequests(first:20){nodes{requestedReviewer{... on User{login} ... on Team{name}}}} latestReviews(first:20){nodes{author{login} state}} labels(first:20){nodes{name color}} reviewThreads(first:50){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt diffHunk}}}} comments(first:100){nodes{author{login} body createdAt url}} commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion startedAt completedAt detailsUrl databaseId checkSuite{workflowRun{databaseId}}} ... on StatusContext{context state targetUrl}}}}}}}}}}`;
 
 const ROLLUP = { SUCCESS: "passing", FAILURE: "failing", ERROR: "failing", PENDING: "pending", EXPECTED: "pending" };
 const REVIEW = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", REVIEW_REQUIRED: "review_required" };
@@ -344,18 +360,7 @@ export function parsePrDetail(data, repo) {
     canAdmin: r.viewerPermission === "ADMIN",
     reviewers: mergeReviewers(pr.latestReviews?.nodes ?? [], pr.reviewRequests?.nodes ?? []),
     labels: (pr.labels?.nodes ?? []).map((l) => ({ name: l.name, color: l.color })),
-    threads: (pr.reviewThreads?.nodes ?? []).map((t) => ({
-      id: t.id,
-      resolved: t.isResolved,
-      path: t.path,
-      line: t.line,
-      diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
-      comments: (t.comments?.nodes ?? []).map((c) => ({
-        author: c.author?.login ?? "ghost",
-        body: c.body,
-        createdAt: c.createdAt,
-      })),
-    })),
+    threads: parseThreads(pr.reviewThreads?.nodes),
     comments: (pr.comments?.nodes ?? []).map((c) => ({
       author: c.author?.login ?? "ghost",
       body: c.body,
@@ -427,13 +432,36 @@ export function mergeBlocked(mergeStateStatus) {
   return ["BLOCKED", "BEHIND", "DIRTY"].includes(mergeStateStatus);
 }
 
-// スレッドの diff hunk の最後の n 行。@@ の見出し、「\ No newline」の行、末尾の空行は除き、
-// 行頭の +/-/空白の印は外す
-export function hunkTail(diffHunk, n) {
-  if (!diffHunk) return [];
-  const lines = diffHunk.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines.filter((l) => !l.startsWith("@@") && !l.startsWith("\\")).slice(-n).map((l) => l.slice(1));
+// スレッドの diff hunk の最後の n 行を、行番号付きの diff の行にする。@@ の見出し、
+// 「\ No newline」の行、末尾の空行は除く
+export function hunkDiffLines(diffHunk, n) {
+  const lines = numberedPatchLines(diffHunk);
+  if (lines.at(-1)?.text === "") lines.pop();
+  return lines.filter((l) => l.kind !== "hunk" && l.kind !== "note").slice(-n);
+}
+
+// スレッドの場所。範囲のスレッドは「path:start–end」
+export function threadWhere(th) {
+  if (th.line == null) return th.path;
+  return th.startLine == null ? `${th.path}:${th.line}` : `${th.path}:${th.startLine}–${th.line}`;
+}
+
+// GraphQL の reviewThreads の nodes を、詳細とレビューのタブで使う形にする
+export function parseThreads(nodes) {
+  return (nodes ?? []).map((t) => ({
+    id: t.id,
+    resolved: t.isResolved,
+    path: t.path,
+    line: t.line ?? null,
+    startLine: t.startLine ?? null,
+    side: t.diffSide,
+    diffHunk: t.comments?.nodes?.[0]?.diffHunk ?? null,
+    comments: (t.comments?.nodes ?? []).map((c) => ({
+      author: c.author?.login ?? "ghost",
+      body: c.body,
+      createdAt: c.createdAt,
+    })),
+  }));
 }
 
 // コメントとレビュースレッドを 1 つの列にし、古い順に並べる。スレッドは最初のコメントの時刻で並べ、
@@ -494,6 +522,14 @@ export function closeArgs({ repo, number, comment }) {
   return args;
 }
 
+// Merge / Close のあと、GitHub の状態が変わったか。Close はマージ済みでも終わりとみなす
+export const SETTLE_TRIES = 5;
+export const SETTLE_MS = 2000;
+export function opSettled(op, state) {
+  if (op === "merge") return state === "MERGED";
+  return state === "CLOSED" || state === "MERGED";
+}
+
 export function commentArgs({ repo, number, body }) {
   return ["pr", "comment", String(number), "-R", repo, "--body", body];
 }
@@ -529,6 +565,10 @@ export function commitTabProps(repo, sha) {
   return { view: "commit", repo, sha };
 }
 
+export function reviewTabProps(repo, number) {
+  return { view: "review", repo, number };
+}
+
 // REST のコミットを、タブに出す形にする
 export function parseCommitFiles(stdout) {
   const c = JSON.parse(stdout);
@@ -552,30 +592,359 @@ export function parseCommitFiles(stdout) {
   };
 }
 
-// diff の行に種類を付ける
-export function patchLines(patch) {
-  if (!patch) return [];
-  return patch.split("\n").map((text) => ({
-    kind: text.startsWith("@@") ? "hunk" : text.startsWith("+") ? "add" : text.startsWith("-") ? "del" : "context",
-    text,
+// --- レビュー ---
+export const REVIEW_HEAD_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id number title url state headRefOid viewerDidAuthor additions deletions reviewThreads(first:100){nodes{id isResolved path line startLine diffSide comments(first:50){nodes{author{login} body createdAt}}}}}}}`;
+
+export function parseReviewHead(data) {
+  const pr = data.repository.pullRequest;
+  return {
+    id: pr.id,
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    state: pr.state,
+    headRefOid: pr.headRefOid,
+    viewerDidAuthor: pr.viewerDidAuthor,
+    additions: pr.additions,
+    deletions: pr.deletions,
+    threads: parseThreads(pr.reviewThreads?.nodes),
+  };
+}
+
+export function prFilesArgs({ repo, number }) {
+  return ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${number}/files?per_page=100`];
+}
+
+// --slurp のページの配列を、1 つのファイルの配列にする
+export function parsePrFiles(stdout) {
+  return JSON.parse(stdout).flat().map((f) => ({
+    path: f.filename,
+    previous: f.previous_filename ?? null,
+    status: f.status,
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    patch: f.patch ?? null,
   }));
 }
 
-// 1 ファイルに出す diff の行数を max までにする。hidden は出さなかった行の数
-export function limitPatch(lines, max) {
-  return { lines: lines.slice(0, max), hidden: Math.max(0, lines.length - max) };
+// diff の行に付けられるコメントの位置。付けられない行（hunk 見出し・note）は null
+export function reviewPosition(line) {
+  if (line.kind === "add" || line.kind === "context") return { line: line.newLine, side: "RIGHT" };
+  if (line.kind === "del") return { line: line.oldLine, side: "LEFT" };
+  return null;
 }
 
-// 最初から閉じておくファイルの番号。上から数えた行数（1 ファイルは maxPerFile まで）が
-// budget を超えたファイルと、それより後のファイルは閉じる。大きなコミットで描画が止まらないようにするため
-export function collapsedFiles(files, budget, maxPerFile) {
-  const out = new Set();
-  let total = 0;
-  files.forEach((f, i) => {
-    total += Math.min(patchLines(f.patch).length, maxPerFile);
-    if (total > budget) out.add(i);
+// 2 つの行の間を範囲にしたコメントの位置。クリックの順によらず、上の行が start、下の行が end。
+// 同じ行なら 1 行の位置。間に hunk 見出しがある（hunk をまたぐ）か、コメントできない行なら null
+export function rangePosition(lines, a, b) {
+  const [from, to] = a <= b ? [a, b] : [b, a];
+  const end = reviewPosition(lines[to]);
+  const start = reviewPosition(lines[from]);
+  if (!end || !start) return null;
+  if (from === to) return end;
+  if (lines.slice(from, to + 1).some((l) => l.kind === "hunk")) return null;
+  return { ...end, startLine: start.line, startSide: start.side };
+}
+
+export function draftKey(repo, number) {
+  return `gh-prs.review.${repo}#${number}`;
+}
+
+// 今の diff に、下書きの行（同じ path・line・side）がない下書きの id
+export function outdatedDrafts(drafts, files) {
+  const positions = new Map();
+  for (const f of files) {
+    const set = new Set();
+    for (const l of numberedPatchLines(f.patch)) {
+      const p = reviewPosition(l);
+      if (p) set.add(`${p.side}:${p.line}`);
+    }
+    positions.set(f.path, set);
+  }
+  const has = (d) => {
+    const set = positions.get(d.path);
+    return set !== undefined && set.has(`${d.side}:${d.line}`)
+      && (d.startLine === undefined || set.has(`${d.startSide}:${d.startLine}`));
+  };
+  return new Set(drafts.filter((d) => !has(d)).map((d) => d.id));
+}
+
+export function reviewEvents(viewerDidAuthor) {
+  return viewerDidAuthor ? ["COMMENT"] : ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
+}
+
+export function canSubmitReview({ event, body, drafts }) {
+  return event === "APPROVE" || body.trim() !== "" || drafts.length > 0;
+}
+
+// shared に保存した書き溜めを読む。送信のクエリに埋めるので、形の合わないコメントは捨てる。
+// 同じ id が重なっていれば最初の 1 件だけを残す
+export function savedDrafts(saved) {
+  const headRefOid = typeof saved?.headRefOid === "string" ? saved.headRefOid : null;
+  const list = Array.isArray(saved?.comments) ? saved.comments : [];
+  const seen = new Set();
+  const comments = list.filter((c) => c !== null && typeof c === "object"
+    && typeof c.id === "string" && typeof c.path === "string" && typeof c.body === "string"
+    && Number.isInteger(c.line) && (c.side === "LEFT" || c.side === "RIGHT")
+    && ((c.startLine === undefined && c.startSide === undefined)
+      || (Number.isInteger(c.startLine) && (c.startSide === "LEFT" || c.startSide === "RIGHT")))
+    && !seen.has(c.id) && seen.add(c.id));
+  return { headRefOid, comments };
+}
+
+// 同じ id の書き溜めを置き換える。なければ末尾に足す
+export function putDraft(comments, draft) {
+  return comments.some((c) => c.id === draft.id)
+    ? comments.map((c) => (c.id === draft.id ? draft : c))
+    : [...comments, draft];
+}
+
+export function dropDraft(comments, id) {
+  return comments.filter((c) => c.id !== id);
+}
+
+// ids の書き溜めを消す。送信の成功後に、送った分と outdated の分だけを消すのに使う
+// （送信中に足された書き溜めやほかのタブの書き溜めは残す）
+export function dropDrafts(comments, ids) {
+  return comments.filter((c) => !ids.has(c.id));
+}
+
+// 次に shared に書く値。空なら null（キーを消す）。
+// 前の書き溜めが残っている間は保存時の headRefOid を保ち、push の知らせが消えないようにする
+export function nextSavedDrafts(stored, comments, headRefOid) {
+  if (comments.length === 0) return null;
+  const keep = stored.comments.length > 0 && stored.headRefOid !== null;
+  return { headRefOid: keep ? stored.headRefOid : headRefOid, comments };
+}
+
+export function newDraftId(now, random) {
+  return `${now.toString(36)}-${random.toString(36).slice(2)}`;
+}
+
+// threads は gh api graphql に配列のオブジェクトを変数で渡す方法が確かでないため、
+// JSON.stringify で文字列をエスケープしてクエリに埋める（side は enum なのでクォートなし）
+export function submitReviewMutation({ pullRequestId, commitOID, event, body, drafts }) {
+  const threads = drafts
+    .map((d) => {
+      const start = d.startLine === undefined ? "" : `startLine:${d.startLine},startSide:${d.startSide},`;
+      return `{path:${JSON.stringify(d.path)},line:${d.line},side:${d.side},${start}body:${JSON.stringify(d.body)}}`;
+    })
+    .join(",");
+  return {
+    query: `mutation($pullRequestId:ID!,$commitOID:GitObjectID,$event:PullRequestReviewEvent!,$body:String){addPullRequestReview(input:{pullRequestId:$pullRequestId,commitOID:$commitOID,event:$event,body:$body,threads:[${threads}]}){pullRequestReview{id}}}`,
+    vars: { pullRequestId, commitOID, event, body },
+  };
+}
+
+// diff の追加行・削除行の背景の濃さ（tintBg の alpha）
+export const DIFF_ALPHA = 0.35;
+
+// diff の行に種類と旧・新の行番号を付ける。番号は hunk 見出しから数える。
+// "\ No newline at end of file" は note（番号なし）
+export function numberedPatchLines(patch) {
+  if (!patch) return [];
+  let oldLine = 0;
+  let newLine = 0;
+  return patch.split("\n").map((text) => {
+    if (text.startsWith("@@")) {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      return { kind: "hunk", text, oldLine: null, newLine: null };
+    }
+    if (text.startsWith("\\")) return { kind: "note", text, oldLine: null, newLine: null };
+    if (text.startsWith("+")) return { kind: "add", text, oldLine: null, newLine: newLine++ };
+    if (text.startsWith("-")) return { kind: "del", text, oldLine: oldLine++, newLine: null };
+    return { kind: "context", text, oldLine: oldLine++, newLine: newLine++ };
   });
-  return out;
+}
+
+// --- diff の仮想リスト ---
+// 見積もりは多めに取る（切れるより余白が出るほうがよい）。高さと幅の数は review.js / diff.js の描画と合わせる
+// コメントの本文（12.5px の UI のフォント）の 1 行の高さと、1 文字の幅（半角は広めに 8px）
+const TEXT_LINE = 19;
+const HALF_PX = 8;
+const FULL_PX = 13;
+// diff の本文（11.5px の等幅のフォント）の 1 文字の幅。changes mod と同じく 0.64 × 文字の大きさで見積もる
+const MONO_PX = 0.64 * 11.5;
+// 一番長い行の幅に足す割合（フォントの差で行の終わりが届かなくならないように）
+const DIFF_TAIL = 1.05;
+// 番号（48px × 2）、記号（16px）、本文の右の余白（12px）
+const DIFF_GUTTER = 124;
+// 一番長い行の右に足す余白
+const DIFF_SLACK = 24;
+// コメントの行の左右の余白
+const COMMENT_PAD = 24;
+
+// 全角（2 文字分）に数える文字。CJK、ハングル、全角形、絵文字など
+function isWide(ch) {
+  const c = ch.codePointAt(0);
+  return (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3)
+    || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60)
+    || (c >= 0xffe0 && c <= 0xffe6) || c > 0xffff;
+}
+
+// 文字数で数えた幅（全角 2、タブ 4、ほかは 1）
+function columns(text) {
+  let n = 0;
+  for (const ch of text) n += ch === "\t" ? 4 : isWide(ch) ? 2 : 1;
+  return n;
+}
+
+// コメントの本文を width の幅で折り返したときの高さ（px）。段落ごとに、全角 13px・半角 8px で数える。
+// 単語の折り返しで行の終わりが余るので、折り返す段落には 1 行を足す
+export function estimateTextHeight(text, width) {
+  const w = Math.max(width, 1);
+  let lines = 0;
+  for (const para of text.split("\n")) {
+    let px = 0;
+    for (const ch of para) px += isWide(ch) ? FULL_PX : HALF_PX;
+    const n = Math.max(1, Math.ceil(px / w));
+    lines += n > 1 ? n + 1 : n;
+  }
+  return lines * TEXT_LINE;
+}
+
+// diff の中身の幅。一番長い行（全角 2・半角 1・タブ 4 の文字数 × MONO_PX）の 5% 増しに番号と記号の欄を足す。
+// 表示幅より狭くはしない
+export function contentWidth(patches, viewWidth) {
+  let longest = 0;
+  for (const lines of patches) for (const l of lines) longest = Math.max(longest, columns(l.text));
+  if (longest === 0) return viewWidth;
+  return Math.max(viewWidth, Math.ceil(longest * MONO_PX * DIFF_TAIL) + DIFF_GUTTER + DIFF_SLACK);
+}
+
+// 送信済みのスレッドの行の高さ。上下の余白 16、枠 2、outdated の印の行 18 と間 8（行のないスレッドだけ）、
+// 各コメントは見出し 18、間 2、本文。コメントの間は 8
+function threadHeight(th, width) {
+  const mark = th.line == null ? 18 + 8 : 0;
+  const comments = th.comments.reduce((sum, c) => sum + 18 + 2 + estimateTextHeight(c.body, width - COMMENT_PAD), 0);
+  return 16 + 2 + mark + comments + 8 * Math.max(0, th.comments.length - 1);
+}
+
+// 書き溜めの行の高さ。上下の余白 16、枠 2、見出し 18、間 4、本文
+function draftHeight(d, width) {
+  return 16 + 2 + 18 + 4 + estimateTextHeight(d.body, width - COMMENT_PAD);
+}
+
+// diff の仮想リストに並べる行。patches は files ごとの numberedPatchLines、collapsed は閉じたファイルの番号、
+// outdated は今の diff に行がない書き溜めの id、width はコメントの行の幅。
+// 行の下には送信済みのスレッド、書き溜めの順に出す。行がなくなったスレッドと outdated の書き溜めはファイルの先頭に出す
+export function diffRows({ files, patches, collapsed, drafts, outdated, threads, width }) {
+  const rows = [];
+  const thread = (th) => ({ key: `t:${th.id}`, kind: "thread", height: threadHeight(th, width), thread: th });
+  const draft = (d, old) => ({ key: `d:${d.id}`, kind: "draft", height: draftHeight(d, width), draft: d, outdated: old });
+  files.forEach((f, i) => {
+    if (i > 0) rows.push({ key: `g:${i}`, kind: "gap", height: 10 });
+    const open = !collapsed.has(i);
+    rows.push({ key: `f:${i}`, kind: "file", height: 40, file: i, open });
+    if (!open) return;
+    // Resolved のスレッドは diff に出さない
+    const fileThreads = threads.filter((th) => th.path === f.path && !th.resolved);
+    const fileDrafts = drafts.filter((d) => d.path === f.path);
+    for (const th of fileThreads) if (th.line == null) rows.push(thread(th));
+    for (const d of fileDrafts) if (outdated.has(d.id)) rows.push(draft(d, true));
+    const lines = patches[i];
+    if (lines.length === 0) {
+      rows.push({ key: `n:${i}`, kind: "notice", height: 30, file: i, noPatch: f.patch === null });
+      return;
+    }
+    lines.forEach((l, li) => {
+      rows.push({ key: `l:${i}:${li}`, kind: l.kind === "hunk" ? "hunk" : "line", height: 18, file: i, index: li, line: l });
+      const p = reviewPosition(l);
+      if (!p) return;
+      const at = (x) => x.line === p.line && x.side === p.side;
+      for (const th of fileThreads) if (at(th)) rows.push(thread(th));
+      for (const d of fileDrafts) if (at(d) && !outdated.has(d.id)) rows.push(draft(d, false));
+    });
+  });
+  return rows;
+}
+
+// ファイルごとのコメント数（ツリーに出す）: 未解決スレッドのコメント数と書き溜めの数の和。files と同じ並び
+export function commentCounts(files, threads, drafts) {
+  return files.map((f) => {
+    const posted = threads.filter((th) => th.path === f.path && !th.resolved)
+      .reduce((sum, th) => sum + th.comments.length, 0);
+    return posted + drafts.filter((d) => d.path === f.path).length;
+  });
+}
+
+// 1 回のスクロールで、目的の行が上端からこれだけ下に残るなら 1 回で済ませる（diff の 1 行分）
+const SCROLL_SLACK = 18;
+
+// 行 index を仮想リストの上端に揃えるために、フレームごとに scroll_to_item で見せる行の列。
+// scroll_to_item は最小の移動で見せるだけなので、下にある行は下端に揃ってしまう。そこで、
+// - 上にある行（今の上端より上）はそのまま見せる（上端に揃う）
+// - 下にある行は「下端に揃えると index が上端に来る」行（下端が index の上端 + 表示の高さ以下の、一番後ろの行）を見せる。
+//   ただし、それで index が上端から SCROLL_SLACK より下に残る（次の行が高い）か、その行がもう見えていて動かないときは、
+//   下端が index の上端 + 表示の高さ以上の最初の行を見せて index を上へ追い越させ、次のフレームで index を見せる
+//   （上にある行になるので上端に揃う）。そういう行がなければ（リストの終わり）最後の行まで動かす
+// heights は行の高さ、offset と viewport は今の位置と表示の高さ
+export function scrollStepsForTop(heights, index, offset, viewport) {
+  let top = 0;
+  for (let i = 0; i < index; i++) top += heights[i];
+  if (top <= offset) return [index];
+  const goal = top + viewport;
+  let target = index;
+  let targetBottom = top + heights[index];
+  let bottom = top;
+  for (let j = index; j < heights.length; j++) {
+    bottom += heights[j];
+    if (bottom > goal) break;
+    target = j;
+    targetBottom = bottom;
+  }
+  if (goal - targetBottom <= SCROLL_SLACK && targetBottom > offset + viewport) return [target];
+  let end = top;
+  for (let j = index; j < heights.length; j++) {
+    end += heights[j];
+    if (end >= goal) return [j, index];
+  }
+  return [heights.length - 1];
+}
+
+// 変更ファイルのツリー。key はフルパス（ディレクトリは末尾 /）、index は files での位置。
+// 各階層はディレクトリ、ファイルの順に名前順。子がディレクトリ 1 つだけのディレクトリは a/b/ とまとめる
+export function fileTree(files) {
+  const root = { kind: "dir", key: "", name: "", children: [] };
+  files.forEach((f, index) => {
+    const parts = f.path.split("/");
+    let dir = root;
+    for (const part of parts.slice(0, -1)) {
+      const key = `${dir.key}${part}/`;
+      let next = dir.children.find((n) => n.kind === "dir" && n.key === key);
+      if (!next) {
+        next = { kind: "dir", key, name: `${part}/`, children: [] };
+        dir.children.push(next);
+      }
+      dir = next;
+    }
+    dir.children.push({ kind: "file", key: f.path, name: parts.at(-1), index });
+  });
+  const order = (a, b) =>
+    a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  const tidy = (n) => {
+    if (n.kind === "file") return n;
+    let d = n;
+    let name = n.name;
+    while (d.children.length === 1 && d.children[0].kind === "dir") {
+      d = d.children[0];
+      name += d.name;
+    }
+    return { kind: "dir", key: d.key, name, children: d.children.map(tidy).sort(order) };
+  };
+  return root.children.map(tidy).sort(order);
+}
+
+// ツリーで描画する行。閉じたディレクトリ（collapsed に key がある）の中身は出さない
+export function visibleTreeRows(nodes, collapsed, depth = 0) {
+  return nodes.flatMap((node) => [
+    { node, depth },
+    ...(node.kind === "dir" && !collapsed.has(node.key) ? visibleTreeRows(node.children, collapsed, depth + 1) : []),
+  ]);
 }
 
 // --- Open in worktree (PR only) ---

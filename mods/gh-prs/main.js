@@ -9,8 +9,9 @@ import {
 import { renderButton } from "./button.js";
 import { renderList } from "./list.js";
 import { closeRepoMenu } from "./ui.js";
-import { DETAIL_TABS, closeDetail, openDetail, renderDetail } from "./detail.js";
+import { DETAIL_TABS, closeDetail, loadDetail, openDetail, renderDetail } from "./detail.js";
 import { initCommitTab, renderCommitTab } from "./commit.js";
+import { initReviewTab, renderReviewTab } from "./review.js";
 
 const COUNT_INTERVAL = 300000;
 const RETRY_DELAY = 30000;
@@ -24,12 +25,18 @@ export default class GhPrs extends View {
       message: "", searched: [], detail: null, detailTab: "overview",
     };
     this.loading = false;
+    this.pending = false;
     this.menuOpen = false;
     this.updatedAt = null;
     if (checking()) return;
     if (props()?.view === "commit") {
       this.gh = makeGh({ exec, home: home() });
       initCommitTab(this, props(), cx);
+      return;
+    }
+    if (props()?.view === "review") {
+      this.gh = makeGh({ exec, home: home() });
+      initReviewTab(this, props(), cx);
       return;
     }
     const panels = registerPanel(shared("workspace.panels"), "gh-prs");
@@ -71,7 +78,7 @@ export default class GhPrs extends View {
     cx.spawn(async (cx) => {
       let ok = false;
       try {
-        const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me") });
+        const r = await this.gh.graphql(COUNT_QUERY, { q: searchQuery("review-requested:@me", shared("gh.exclude")) });
         const count = r.data?.search?.issueCount;
         ok = r.state === "ok" && typeof count === "number";
         setShared("gh-prs.reviewCount", ok ? count : null);
@@ -80,10 +87,17 @@ export default class GhPrs extends View {
     });
   }
 
-  // 一覧を取り直す。取得中に来た更新は無視する
+  // 一覧を取り直す。取得中に来た更新は、今の取得が終わってから 1 回だけ取り直す（古い結果で終わらないため）
   refresh(cx) {
-    if (this.loading) return;
+    // 詳細を開いている間は詳細も取り直す（他で merge された PR の表示を更新するため）。書き込みや settle の最中は触らない
+    const d = this.state.detail;
+    if (d && d.busy === null) loadDetail(this, cx);
+    if (this.loading) {
+      this.pending = true;
+      return;
+    }
     this.loading = true;
+    this.pending = false;
     if (this.state.phase !== "ready") this.state.phase = "loading";
     cx.notify();
     cx.spawn(async (cx) => {
@@ -93,7 +107,7 @@ export default class GhPrs extends View {
         let thrown = false;
         try {
           r = await fetchLists(this.gh, {
-            query: LIST_QUERY, tabs: PR_TABS, toQuery: searchQuery, parsePage: parseSearchPage,
+            query: LIST_QUERY, tabs: PR_TABS, toQuery: (q) => searchQuery(q, shared("gh.exclude")), parsePage: parseSearchPage,
           });
         } catch (e) {
           r = { state: "error", message: String(e?.message ?? e) };
@@ -115,6 +129,7 @@ export default class GhPrs extends View {
       } finally {
         this.loading = false;
         cx.notify();
+        if (this.pending) this.refresh(cx);
       }
     });
   }
@@ -143,6 +158,7 @@ export default class GhPrs extends View {
   render(cx) {
     if (props()?.view === "button") return renderButton(this, cx);
     if (props()?.view === "commit") return renderCommitTab(this, cx);
+    if (props()?.view === "review") return renderReviewTab(this, cx);
     if (this.state.detail !== null) return renderDetail(this, cx);
     return renderList(this, cx);
   }

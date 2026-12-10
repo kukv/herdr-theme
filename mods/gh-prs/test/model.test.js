@@ -16,6 +16,7 @@ import {
   registerPanel,
   PR_TABS,
   searchQuery,
+  excludeQualifiers,
   LIST_QUERY,
   COUNT_QUERY,
   parseSearchPage,
@@ -38,7 +39,9 @@ import {
   groupCommitsByDate,
   mergeBlockers,
   mergeBlocked,
-  hunkTail,
+  hunkDiffLines,
+  threadWhere,
+  parseThreads,
   tailLines,
   stripAnsi,
   mergeArgs,
@@ -57,14 +60,39 @@ import {
   worktreePlan,
   fetchErrorLine,
   prTimeline,
+  opSettled,
   autoExpandJobs,
   logErrorMessage,
   commitArgs,
   parseCommitFiles,
-  patchLines,
+  numberedPatchLines,
+  DIFF_ALPHA,
   commitTabProps,
-  limitPatch,
-  collapsedFiles,
+  reviewTabProps,
+  parsePrFiles,
+  reviewPosition,
+  rangePosition,
+  outdatedDrafts,
+  reviewEvents,
+  canSubmitReview,
+  submitReviewMutation,
+  prFilesArgs,
+  draftKey,
+  parseReviewHead,
+  REVIEW_HEAD_QUERY,
+  savedDrafts,
+  putDraft,
+  dropDraft,
+  nextSavedDrafts,
+  newDraftId,
+  dropDrafts,
+  fileTree,
+  visibleTreeRows,
+  diffRows,
+  estimateTextHeight,
+  contentWidth,
+  scrollStepsForTop,
+  commentCounts,
 } from "../model.js";
 
 const body = (active, children = []) => ({ id: "panel-body", type: "stack", active, children });
@@ -195,14 +223,14 @@ const fx = JSON.parse(readFileSync(new URL("./fixtures/search.json", import.meta
 const W = "example-org/widgets";
 const G = "example-org/gears";
 const listsOf = () => ({
-  mine: mergePages([parseSearchPage(fx.mine)]),
+  created: mergePages([parseSearchPage(fx.mine)]),
   assigned: mergePages([parseSearchPage(fx.assigned), parseSearchPage(fx.assignedPage2)]),
   review: mergePages([parseSearchPage(fx.review)]),
 });
 
 test("PR_TABS", () =>
   assert.deepEqual(PR_TABS, [
-    { key: "mine", label: "Mine", qualifier: "author:@me" },
+    { key: "created", label: "Created", qualifier: "author:@me" },
     { key: "assigned", label: "Assigned", qualifier: "assignee:@me" },
     { key: "review", label: "Review requested", qualifier: "review-requested:@me" },
   ]));
@@ -210,7 +238,7 @@ test("PR_TABS", () =>
 test("searchQuery", () =>
   assert.equal(
     searchQuery("review-requested:@me"),
-    "is:pr is:open archived:false review-requested:@me",
+    "is:pr is:open archived:false review-requested:@me -user:bright-room-sandbox",
   ));
 
 test("LIST_QUERY / COUNT_QUERY text", () => {
@@ -283,14 +311,14 @@ test("mergePages", () => {
 test("repoOptions", () => assert.deepEqual(repoOptions(listsOf()), [G, W]));
 
 test("filterByRepo", () => {
-  const { mine } = listsOf();
-  assert.equal(filterByRepo(mine.rows, null), mine.rows);
-  assert.deepEqual(filterByRepo(mine.rows, W).map((r) => r.number), [1]);
+  const { created } = listsOf();
+  assert.equal(filterByRepo(created.rows, null), created.rows);
+  assert.deepEqual(filterByRepo(created.rows, W).map((r) => r.number), [1]);
 });
 
 test("tabCounts", () => {
-  assert.deepEqual(tabCounts(listsOf(), null), { mine: 2, assigned: 3, review: 1 });
-  assert.deepEqual(tabCounts(listsOf(), W), { mine: 1, assigned: 1, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), null), { created: 2, assigned: 3, review: 1 });
+  assert.deepEqual(tabCounts(listsOf(), W), { created: 1, assigned: 1, review: 1 });
 });
 
 test("repoCounts: rows of every tab, per repo", () =>
@@ -486,6 +514,8 @@ test("threads and comments", () => {
     resolved: false,
     path: "src/cache.js",
     line: 10,
+    startLine: null,
+    side: "RIGHT",
     diffHunk: "@@ -1,3 +1,4 @@\n const a = 1;\n+const cache = {};",
     comments: [
       { author: "reviewer-a", body: "Why not a Map?", createdAt: "2026-01-02T00:00:00Z" },
@@ -593,18 +623,37 @@ test("mergeBlocked: requirements unmet for BLOCKED, BEHIND and DIRTY only", () =
   for (const s of ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "DRAFT", null]) assert.equal(mergeBlocked(s), false, String(s));
 });
 
-test("hunkTail: the last lines of a diff hunk without the @@ header or the diff marker", () => {
+test("hunkDiffLines: the last lines of a thread's hunk, numbered, without @@ or the no-newline marker", () => {
   const hunk = "@@ -1,5 +1,6 @@\n context\n-old line\n+const a = 1\n+  const b = 2\n end";
-  assert.deepEqual(hunkTail(hunk, 4), ["old line", "const a = 1", "  const b = 2", "end"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+only", 4), ["only"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@", 4), []);
-  assert.deepEqual(hunkTail(null, 4), []);
+  assert.deepEqual(hunkDiffLines(hunk, 4).map((l) => [l.kind, l.oldLine, l.newLine, l.text]), [
+    ["del", 2, null, "-old line"], ["add", null, 2, "+const a = 1"], ["add", null, 3, "+  const b = 2"], ["context", 3, 4, " end"],
+  ]);
+  assert.deepEqual(hunkDiffLines("@@ -1 +1 @@", 4), []);
+  assert.deepEqual(hunkDiffLines(null, 4), []);
 });
 
-test("hunkTail: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
+test("hunkDiffLines: drops the no-newline marker and a trailing empty line, keeps blank context lines", () => {
   const hunk = "@@ -1,3 +1,3 @@\n a\n \n-b\n+c\n\\ No newline at end of file\n";
-  assert.deepEqual(hunkTail(hunk, 4), ["a", "", "b", "c"]);
-  assert.deepEqual(hunkTail("@@ -1 +1 @@\n+x\n\\ No newline at end of file", 4), ["x"]);
+  assert.deepEqual(hunkDiffLines(hunk, 4).map((l) => l.text), [" a", " ", "-b", "+c"]);
+});
+
+test("threadWhere: path, line, and a range when there is one", () => {
+  assert.equal(threadWhere({ path: "a.js", line: 9, startLine: null }), "a.js:9");
+  assert.equal(threadWhere({ path: "a.js", line: 9, startLine: 3 }), "a.js:3–9");
+  assert.equal(threadWhere({ path: "a.js", line: null, startLine: null }), "a.js");
+});
+
+test("parseThreads", () => {
+  const nodes = [{
+    id: "T1", isResolved: false, path: "a.js", line: 9, startLine: 3, diffSide: "RIGHT",
+    comments: { nodes: [{ author: { login: "kukv" }, body: "b", createdAt: "2026-12-09T00:00:00Z", diffHunk: "@@ -1 +1 @@\n+x" }] },
+  }, { id: "T2", isResolved: true, path: "b.js", line: null, startLine: null, diffSide: "LEFT", comments: { nodes: [] } }];
+  assert.deepEqual(parseThreads(nodes), [
+    { id: "T1", resolved: false, path: "a.js", line: 9, startLine: 3, side: "RIGHT", diffHunk: "@@ -1 +1 @@\n+x",
+      comments: [{ author: "kukv", body: "b", createdAt: "2026-12-09T00:00:00Z" }] },
+    { id: "T2", resolved: true, path: "b.js", line: null, startLine: null, side: "LEFT", diffHunk: null, comments: [] },
+  ]);
+  assert.deepEqual(parseThreads(undefined), []);
 });
 
 test("stripAnsi", () => {
@@ -891,13 +940,13 @@ test("checkBadge: failure wins, then pending, else success", () => {
     { glyph: "✓", text: "✓ 6/6", tone: "success" });
 });
 
-test("rowBadge: Mine shows Draft first, then the review decision", () => {
+test("rowBadge: Created shows Draft first, then the review decision", () => {
   const r = (isDraft, reviewDecision) => ({ isDraft, reviewDecision, author: "octo-user" });
-  assert.deepEqual(rowBadge(r(true, "APPROVED"), "mine"), { text: "Draft", tone: "mute" });
-  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "mine"), { text: "Review required", tone: "warn" });
-  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "mine"), { text: "Changes requested", tone: "warn" });
-  assert.deepEqual(rowBadge(r(false, "APPROVED"), "mine"), { text: "Approved", tone: "ok" });
-  assert.equal(rowBadge(r(false, null), "mine"), null);
+  assert.deepEqual(rowBadge(r(true, "APPROVED"), "created"), { text: "Draft", tone: "mute" });
+  assert.deepEqual(rowBadge(r(false, "REVIEW_REQUIRED"), "created"), { text: "Review required", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "CHANGES_REQUESTED"), "created"), { text: "Changes requested", tone: "warn" });
+  assert.deepEqual(rowBadge(r(false, "APPROVED"), "created"), { text: "Approved", tone: "ok" });
+  assert.equal(rowBadge(r(false, null), "created"), null);
 });
 
 test("rowBadge: other tabs show Draft first, then the author", () => {
@@ -998,38 +1047,403 @@ test("parseCommitFiles: author falls back to the git name", () => {
   assert.deepEqual(c.files, []);
 });
 
-test("patchLines: kinds for hunk, added, removed and context lines", () => {
-  assert.deepEqual(patchLines("@@ -1,2 +1,2 @@ fn\n a\n-b\n+c\n\\ No newline at end of file"), [
-    { kind: "hunk", text: "@@ -1,2 +1,2 @@ fn" },
-    { kind: "context", text: " a" },
-    { kind: "del", text: "-b" },
-    { kind: "add", text: "+c" },
-    { kind: "context", text: "\\ No newline at end of file" },
+test("numberedPatchLines", () => {
+  const p = "@@ -10,3 +10,4 @@ fn\n a\n-b\n+c\n+d\n e\n@@ -40,1 +41,1 @@\n-x\n+y\n\\ No newline at end of file";
+  assert.deepEqual(numberedPatchLines(p).map((l) => [l.kind, l.oldLine, l.newLine]), [
+    ["hunk", null, null], ["context", 10, 10], ["del", 11, null], ["add", null, 11], ["add", null, 12],
+    ["context", 12, 13], ["hunk", null, null], ["del", 40, null], ["add", null, 41], ["note", null, null],
   ]);
-  assert.deepEqual(patchLines(null), []);
+  assert.deepEqual(numberedPatchLines(null), []);
+  assert.deepEqual(numberedPatchLines(""), []);
+  assert.deepEqual(numberedPatchLines("@@ -0,0 +1 @@\n+a").map((l) => l.newLine), [null, 1]);
 });
+
+test("numberedPatchLines: keeps the text of each line", () =>
+  assert.deepEqual(numberedPatchLines("@@ -1 +1 @@\n-a\n+b").map((l) => l.text), ["@@ -1 +1 @@", "-a", "+b"]));
+
+test("DIFF_ALPHA", () => assert.equal(DIFF_ALPHA, 0.35));
 
 test("commitTabProps: the props of the herdr tab that shows a commit", () =>
   assert.deepEqual(commitTabProps(W, "abc1234567"), { view: "commit", repo: W, sha: "abc1234567" }));
 
-test("limitPatch: keeps the first max lines and counts the rest", () => {
-  const lines = patchLines("@@ a\n+1\n+2\n+3");
-  assert.deepEqual(limitPatch(lines, 2), { lines: lines.slice(0, 2), hidden: 2 });
-  assert.deepEqual(limitPatch(lines, 10), { lines, hidden: 0 });
+test("excludeQualifiers", () => {
+  assert.equal(excludeQualifiers(undefined), " -user:bright-room-sandbox");
+  assert.equal(excludeQualifiers({ owners: ["a", "b"] }), " -user:a -user:b");
+  assert.equal(excludeQualifiers({ owners: [] }), "");
+  // herdr の shared() は未設定のキーに null を返す（setShared(key, null) で消したときも同じ）
+  assert.equal(excludeQualifiers(null), " -user:bright-room-sandbox");
+  assert.equal(excludeQualifiers({}), "");
+  assert.equal(excludeQualifiers({ owners: "a" }), "");
+  assert.equal(excludeQualifiers({ owners: ["", " a ", 3, "b c"] }), " -user:a");
 });
 
-test("collapsedFiles: files past the line budget start collapsed", () => {
-  const files = [
-    { patch: "@@\n+a\n+b" },          // 3 lines
-    { patch: null },                   // 0 lines, still within budget
-    { patch: "@@\n+a\n+b\n+c\n+d" },  // 5 lines -> total 8 > 6
-    { patch: "@@\n+a" },              // after budget: collapsed
+test("searchQuery adds exclusions", () => {
+  assert.equal(searchQuery("author:@me"), "is:pr is:open archived:false author:@me -user:bright-room-sandbox");
+  assert.equal(searchQuery("author:@me", { owners: [] }), "is:pr is:open archived:false author:@me");
+  assert.equal(searchQuery("author:@me", null), "is:pr is:open archived:false author:@me -user:bright-room-sandbox");
+});
+test("rowBadge uses review state on created", () => {
+  assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "created"), { text: "Approved", tone: "ok" });
+  assert.deepEqual(rowBadge({ isDraft: false, reviewDecision: "APPROVED", author: "x" }, "review"), { text: "by x", tone: "mute" });
+});
+
+test("opSettled", () => {
+  assert.equal(opSettled("merge", "MERGED"), true);
+  assert.equal(opSettled("merge", "OPEN"), false);
+  assert.equal(opSettled("merge", "CLOSED"), false);
+  assert.equal(opSettled("close", "CLOSED"), true);
+  assert.equal(opSettled("close", "MERGED"), true);
+  assert.equal(opSettled("close", "OPEN"), false);
+});
+
+test("reviewTabProps: the props of the herdr tab that reviews a pull request", () =>
+  assert.deepEqual(reviewTabProps("o/r", 3), { view: "review", repo: "o/r", number: 3 }));
+
+const F = (path) => ({ path, additions: 1, deletions: 0 });
+test("fileTree", () => {
+  const t = fileTree([F("README.md"), F("mods/gh-prs/model.js"), F("mods/gh-prs/diff.js"), F("mods/gh-issues/x.js"), F("docs/a/b/c.md")]);
+  assert.deepEqual(t.map((n) => [n.kind, n.name]), [["dir", "docs/a/b/"], ["dir", "mods/"], ["file", "README.md"]]);
+  const mods = t[1];
+  assert.deepEqual(mods.children.map((n) => n.name), ["gh-issues/", "gh-prs/"]);
+  assert.deepEqual(mods.children[1].children.map((n) => [n.name, n.index]), [["diff.js", 2], ["model.js", 1]]);
+  assert.equal(t[0].key, "docs/a/b/");
+});
+test("fileTree keeps a file and a dir with the same name apart", () => {
+  const t = fileTree([F("a"), F("a/b")]);
+  assert.deepEqual(t.map((n) => [n.kind, n.key]), [["dir", "a/"], ["file", "a"]]);
+});
+test("visibleTreeRows", () => {
+  const t = fileTree([F("x/a.js"), F("x/y/b.js"), F("c.js")]);
+  assert.deepEqual(visibleTreeRows(t, new Set()).map((r) => [r.node.name, r.depth]),
+    [["x/", 0], ["y/", 1], ["b.js", 2], ["a.js", 1], ["c.js", 0]]);
+  assert.deepEqual(visibleTreeRows(t, new Set(["x/"])).map((r) => r.node.name), ["x/", "c.js"]);
+});
+
+test("parsePrFiles flattens pages", () => {
+  const files = parsePrFiles(readFileSync(new URL("./fixtures/pr-files.json", import.meta.url), "utf8"));
+  assert.equal(files.length, 3);
+  assert.equal(files[0].previous, "old/name.js");
+  assert.equal(files[1].patch, null);
+});
+test("reviewPosition", () => {
+  const ls = numberedPatchLines("@@ -1,2 +1,2 @@\n a\n-b\n+c");
+  assert.deepEqual(ls.map(reviewPosition), [null, { line: 1, side: "RIGHT" }, { line: 2, side: "LEFT" }, { line: 2, side: "RIGHT" }]);
+  assert.equal(reviewPosition({ kind: "note", text: "\\ x", oldLine: null, newLine: null }), null);
+});
+test("outdatedDrafts", () => {
+  const files = [{ path: "a.js", patch: "@@ -1 +1 @@\n-x\n+y" }, { path: "bin", patch: null }];
+  const drafts = [
+    { id: "1", path: "a.js", line: 1, side: "RIGHT", body: "ok" },
+    { id: "2", path: "a.js", line: 9, side: "RIGHT", body: "gone line" },
+    { id: "3", path: "gone.js", line: 1, side: "RIGHT", body: "gone file" },
+    { id: "4", path: "bin", line: 1, side: "RIGHT", body: "no patch" },
   ];
-  assert.deepEqual([...collapsedFiles(files, 6, 100)], [2, 3]);
-  assert.deepEqual([...collapsedFiles(files, 100, 100)], []);
+  assert.deepEqual([...outdatedDrafts(drafts, files)].sort(), ["2", "3", "4"]);
+});
+test("outdatedDrafts looks at every line of a large file", () => {
+  const patch = "@@ -1,0 +1,400 @@\n" + Array.from({ length: 400 }, (_, i) => `+l${i}`).join("\n");
+  const files = [{ path: "big.js", patch }];
+  const drafts = [
+    { id: "in", path: "big.js", line: 200, side: "RIGHT", body: "x" },
+    { id: "far", path: "big.js", line: 350, side: "RIGHT", body: "x" },
+    { id: "out", path: "big.js", line: 401, side: "RIGHT", body: "x" },
+  ];
+  assert.deepEqual([...outdatedDrafts(drafts, files)], ["out"]);
+});
+test("reviewEvents", () => {
+  assert.deepEqual(reviewEvents(true), ["COMMENT"]);
+  assert.deepEqual(reviewEvents(false), ["COMMENT", "APPROVE", "REQUEST_CHANGES"]);
+});
+test("canSubmitReview", () => {
+  assert.equal(canSubmitReview({ event: "APPROVE", body: "", drafts: [] }), true);
+  assert.equal(canSubmitReview({ event: "COMMENT", body: "  ", drafts: [] }), false);
+  assert.equal(canSubmitReview({ event: "REQUEST_CHANGES", body: "fix", drafts: [] }), true);
+  assert.equal(canSubmitReview({ event: "COMMENT", body: "", drafts: [{}] }), true);
+});
+test("submitReviewMutation escapes text", () => {
+  const { query, vars } = submitReviewMutation({
+    pullRequestId: "PR_1", commitOID: "abc", event: "COMMENT", body: "sum",
+    drafts: [{ id: "1", path: 'a "q".js', line: 3, side: "LEFT", body: 'line1\nline2 "x" \\ 😀' }],
+  });
+  assert.deepEqual(vars, { pullRequestId: "PR_1", commitOID: "abc", event: "COMMENT", body: "sum" });
+  assert.match(query, /path:"a \\"q\\".js"/);
+  assert.match(query, /line:3,side:LEFT/);
+  assert.ok(query.includes(JSON.stringify('line1\nline2 "x" \\ 😀')));
+  assert.match(query, /addPullRequestReview\(input:\{pullRequestId:\$pullRequestId,commitOID:\$commitOID,event:\$event,body:\$body,threads:\[/);
+  assert.match(query, /^mutation\(\$pullRequestId:ID!,\$commitOID:GitObjectID,\$event:PullRequestReviewEvent!,\$body:String\)\{/);
+});
+test("prFilesArgs and draftKey", () => {
+  assert.deepEqual(prFilesArgs({ repo: "o/r", number: 3 }), ["api", "--paginate", "--slurp", "repos/o/r/pulls/3/files?per_page=100"]);
+  assert.equal(draftKey("o/r", 3), "gh-prs.review.o/r#3");
+});
+test("parseReviewHead", () => {
+  const pullRequest = { id: "PR_1", number: 3, title: "t", url: "u", state: "OPEN", headRefOid: "abc", viewerDidAuthor: false, additions: 4, deletions: 5 };
+  assert.deepEqual(parseReviewHead({ repository: { pullRequest } }), { ...pullRequest, threads: [] });
+  assert.match(REVIEW_HEAD_QUERY, /headRefOid viewerDidAuthor/);
+  assert.match(REVIEW_HEAD_QUERY, /reviewThreads\(first:100\)\{nodes\{id isResolved path line startLine diffSide comments/);
 });
 
-test("collapsedFiles: a file counts at most maxPerFile lines", () => {
-  const files = [{ patch: "@@\n+a\n+b\n+c\n+d" }, { patch: "@@\n+a" }];
-  assert.deepEqual([...collapsedFiles(files, 4, 2)], []);
+test("savedDrafts keeps only well-formed comments", () => {
+  assert.deepEqual(savedDrafts(null), { headRefOid: null, comments: [] });
+  assert.deepEqual(savedDrafts("x"), { headRefOid: null, comments: [] });
+  assert.deepEqual(savedDrafts({ headRefOid: "abc", comments: "x" }), { headRefOid: "abc", comments: [] });
+  const ok = { id: "1", path: "a.js", line: 3, side: "RIGHT", body: "b" };
+  const saved = {
+    headRefOid: "abc",
+    comments: [
+      ok,
+      { ...ok, id: "2", line: 1.5 },
+      { ...ok, id: "3", line: "3" },
+      { ...ok, id: "4", side: "right" },
+      { ...ok, id: "5", path: undefined },
+      { ...ok, id: "6", body: 1 },
+      { ...ok, id: 7 },
+      null,
+      { ...ok, id: "8", side: "LEFT" },
+    ],
+  };
+  assert.deepEqual(savedDrafts(saved), { headRefOid: "abc", comments: [ok, { ...ok, id: "8", side: "LEFT" }] });
+  assert.equal(savedDrafts({ comments: [] }).headRefOid, null);
+});
+test("savedDrafts keeps the first comment of each id", () => {
+  const a = { id: "1", path: "a.js", line: 3, side: "RIGHT", body: "first" };
+  const b = { id: "2", path: "a.js", line: 4, side: "RIGHT", body: "other" };
+  const saved = { headRefOid: "abc", comments: [a, b, { ...a, body: "second" }] };
+  assert.deepEqual(savedDrafts(saved).comments, [a, b]);
+});
+test("putDraft replaces the same id or appends", () => {
+  const a = { id: "a", body: "1" };
+  const b = { id: "b", body: "2" };
+  assert.deepEqual(putDraft([a, b], { id: "a", body: "x" }), [{ id: "a", body: "x" }, b]);
+  assert.deepEqual(putDraft([a], b), [a, b]);
+  assert.deepEqual(dropDraft([a, b], "a"), [b]);
+  assert.deepEqual(dropDraft([a], "z"), [a]);
+});
+test("nextSavedDrafts keeps the saved head while older comments remain", () => {
+  const c = [{ id: "a" }];
+  assert.equal(nextSavedDrafts({ headRefOid: "old", comments: [] }, [], "new"), null);
+  assert.deepEqual(nextSavedDrafts({ headRefOid: null, comments: [] }, c, "new"), { headRefOid: "new", comments: c });
+  assert.deepEqual(nextSavedDrafts({ headRefOid: "old", comments: [{ id: "z" }] }, c, "new"), { headRefOid: "old", comments: c });
+  assert.deepEqual(nextSavedDrafts({ headRefOid: "old", comments: [] }, c, "new"), { headRefOid: "new", comments: c });
+});
+test("newDraftId uses the time and a random part", () => {
+  assert.equal(newDraftId(1000, 0.5), "rs-i");
+  assert.notEqual(newDraftId(1000, 0.25), newDraftId(1000, 0.5));
+});
+test("dropDrafts removes only the given ids", () => {
+  const cs = [{ id: "sent" }, { id: "old" }, { id: "new" }];
+  assert.deepEqual(dropDrafts(cs, new Set(["sent", "old"])), [{ id: "new" }]);
+  assert.deepEqual(dropDrafts(cs, new Set()), cs);
+});
+
+// --- 複数行の範囲コメント ---
+const RANGE_PATCH = "@@ -1,3 +1,4 @@\n a\n-b\n+c\n+d\n e\n@@ -20,1 +21,1 @@\n-x\n+y";
+
+test("rangePosition: same line is a single-line position", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.deepEqual(rangePosition(ls, 3, 3), { line: 2, side: "RIGHT" });
+});
+
+test("rangePosition: start and end follow line order, whichever was clicked first", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  const want = { line: 3, side: "RIGHT", startLine: 1, startSide: "RIGHT" };
+  assert.deepEqual(rangePosition(ls, 1, 4), want);
+  assert.deepEqual(rangePosition(ls, 4, 1), want);
+});
+
+test("rangePosition: a range may start on a deleted line", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.deepEqual(rangePosition(ls, 2, 3), { line: 2, side: "RIGHT", startLine: 2, startSide: "LEFT" });
+});
+
+test("rangePosition: null across hunks or on a hunk header", () => {
+  const ls = numberedPatchLines(RANGE_PATCH);
+  assert.equal(rangePosition(ls, 1, 7), null);
+  assert.equal(rangePosition(ls, 0, 2), null);
+});
+
+test("savedDrafts keeps ranges only when start is well-formed", () => {
+  const base = { path: "a", line: 3, side: "RIGHT", body: "x" };
+  const { comments } = savedDrafts({ comments: [
+    { ...base, id: "1", startLine: 1, startSide: "RIGHT" },
+    { ...base, id: "2" },
+    { ...base, id: "3", startLine: "1", startSide: "RIGHT" },
+    { ...base, id: "4", startLine: 1 },
+    { ...base, id: "5", startLine: 1, startSide: "UP" },
+  ] });
+  assert.deepEqual(comments.map((c) => c.id), ["1", "2"]);
+});
+
+test("outdatedDrafts checks the start line of a range too", () => {
+  const files = [{ path: "a.js", patch: "@@ -1,2 +1,2 @@\n a\n+b" }];
+  const drafts = [
+    { id: "ok", path: "a.js", line: 2, side: "RIGHT", startLine: 1, startSide: "RIGHT", body: "" },
+    { id: "gone", path: "a.js", line: 2, side: "RIGHT", startLine: 9, startSide: "RIGHT", body: "" },
+  ];
+  assert.deepEqual([...outdatedDrafts(drafts, files)], ["gone"]);
+});
+
+test("submitReviewMutation sends startLine and startSide for ranges", () => {
+  const { query } = submitReviewMutation({
+    pullRequestId: "P", commitOID: "c", event: "COMMENT", body: "",
+    drafts: [
+      { id: "1", path: "a", line: 3, side: "RIGHT", startLine: 1, startSide: "LEFT", body: "r" },
+      { id: "2", path: "a", line: 5, side: "RIGHT", body: "s" },
+    ],
+  });
+  assert.match(query, /\{path:"a",line:3,side:RIGHT,startLine:1,startSide:LEFT,body:"r"\}/);
+  assert.match(query, /\{path:"a",line:5,side:RIGHT,body:"s"\}/);
+});
+
+// --- diff の仮想リスト ---
+test("estimateTextHeight: 19px per line, 8px per half-width and 13px per full-width character, one spare line when it wraps", () => {
+  assert.equal(estimateTextHeight("abc", 700), 19);
+  assert.equal(estimateTextHeight("", 700), 19);
+  // 87 文字 × 8px = 696px は 700px の幅に収まる（1 行）
+  assert.equal(estimateTextHeight("a".repeat(87), 700), 19);
+  // 88 文字 × 8px = 704px は 2 行に折り返すので、予備の 1 行を足して 3 行
+  assert.equal(estimateTextHeight("a".repeat(88), 700), 57);
+  // 全角 30 文字 × 13px = 390px は 200px の幅で 2 行、予備を足して 3 行
+  assert.equal(estimateTextHeight("あ".repeat(30), 200), 57);
+  // 段落ごとに数える（空の段落も 1 行）
+  assert.equal(estimateTextHeight("a\n\nb", 700), 57);
+});
+
+test("contentWidth: the longest line plus the number and sign columns, at least the view width", () => {
+  const patches = [numberedPatchLines("@@ -1 +1 @@\n-ab\n+abcdef"), numberedPatchLines("@@ -1 +1 @@\n+あい")];
+  // 一番長いのは "@@ -1 +1 @@"（11 文字）。1 文字 0.64 × 11.5px、その 5% 増しを切り上げて 86px。
+  // 番号と記号の欄 124px と余白 24px を足す
+  assert.equal(contentWidth(patches, 0), 86 + 124 + 24);
+  assert.equal(contentWidth(patches, 1000), 1000);
+  // 全角は 2 文字、タブは 4 文字に数える（18 文字 → 140px）
+  assert.equal(contentWidth([numberedPatchLines("@@ -1 +1 @@\n+あいうえおか\tx")], 0), 140 + 124 + 24);
+  assert.equal(contentWidth([[]], 300), 300);
+});
+
+const ROW_FILES = [
+  { path: "a.js", patch: "@@ -1,2 +1,2 @@\n a\n-b\n+c" },
+  { path: "bin", patch: null },
+  { path: "c.js", patch: "@@ -1 +1 @@\n-x\n+y" },
+];
+const rowsOf = (over = {}) => {
+  const files = over.files ?? ROW_FILES;
+  return diffRows({
+    files, patches: files.map((f) => numberedPatchLines(f.patch)),
+    collapsed: new Set(), drafts: [], outdated: new Set(), threads: [], width: 600, ...over,
+  });
+};
+
+test("diffRows: a header per file, a gap between files, the notice for a file without a patch, a row per diff line", () => {
+  const rows = rowsOf();
+  assert.deepEqual(rows.map((r) => [r.key, r.kind, r.height]), [
+    ["f:0", "file", 40], ["l:0:0", "hunk", 18], ["l:0:1", "line", 18], ["l:0:2", "line", 18], ["l:0:3", "line", 18],
+    ["g:1", "gap", 10], ["f:1", "file", 40], ["n:1", "notice", 30],
+    ["g:2", "gap", 10], ["f:2", "file", 40], ["l:2:0", "hunk", 18], ["l:2:1", "line", 18], ["l:2:2", "line", 18],
+  ]);
+  const line = rows.find((r) => r.key === "l:0:2");
+  assert.equal(line.file, 0);
+  assert.equal(line.index, 2);
+  assert.equal(line.line.text, "-b");
+  assert.equal(rows[0].open, true);
+  assert.equal(rows.find((r) => r.key === "n:1").noPatch, true);
+});
+
+test("diffRows: a collapsed file keeps only its header", () => {
+  const rows = rowsOf({ collapsed: new Set([0, 1]) });
+  assert.deepEqual(rows.map((r) => r.key), ["f:0", "g:1", "f:1", "g:2", "f:2", "l:2:0", "l:2:1", "l:2:2"]);
+  assert.equal(rows[0].open, false);
+});
+
+test("diffRows: posted threads, then drafts, under the line they are on", () => {
+  const threads = [
+    { id: "T1", path: "a.js", line: 2, side: "RIGHT", resolved: false, comments: [{ author: "u", body: "hi", createdAt: "" }] },
+    { id: "T2", path: "a.js", line: 2, side: "LEFT", resolved: false, comments: [{ author: "u", body: "old", createdAt: "" }] },
+  ];
+  const drafts = [{ id: "d1", path: "a.js", line: 2, side: "RIGHT", body: "mine" }];
+  const rows = rowsOf({ threads, drafts });
+  assert.deepEqual(rows.slice(0, 7).map((r) => r.key), ["f:0", "l:0:0", "l:0:1", "l:0:2", "t:T2", "l:0:3", "t:T1"]);
+  assert.equal(rows[7].key, "d:d1");
+  assert.equal(rows[7].kind, "draft");
+  assert.equal(rows[7].draft, drafts[0]);
+  assert.equal(rows[7].outdated, false);
+  assert.equal(rows[6].thread, threads[0]);
+});
+
+test("diffRows: outdated drafts and threads without a line go first in their file", () => {
+  const threads = [{ id: "T", path: "c.js", line: null, side: "RIGHT", resolved: false, comments: [] }];
+  const drafts = [{ id: "old", path: "c.js", line: 9, side: "RIGHT", body: "x" }];
+  const rows = rowsOf({ threads, drafts, outdated: new Set(["old"]) });
+  const at = rows.findIndex((r) => r.key === "f:2");
+  assert.deepEqual(rows.slice(at, at + 4).map((r) => r.key), ["f:2", "t:T", "d:old", "l:2:0"]);
+  assert.equal(rows[at + 2].outdated, true);
+  // 閉じたファイルには出さない
+  assert.equal(rowsOf({ threads, drafts, outdated: new Set(["old"]), collapsed: new Set([2]) }).some((r) => r.key === "d:old"), false);
+});
+
+test("diffRows: comment rows are tall enough for their text", () => {
+  const long = "a".repeat(200);
+  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: false, comments: [
+    { author: "u", body: long, createdAt: "" }, { author: "v", body: "ok", createdAt: "" },
+  ] }];
+  const drafts = [{ id: "d", path: "a.js", line: 1, side: "RIGHT", body: long }];
+  const rows = rowsOf({ threads, drafts, width: 624 });
+  // 本文の幅は 624 - 24 = 600px。200 文字 × 8px = 1600px は 3 行、予備を足して 4 行
+  const body = estimateTextHeight(long, 600);
+  assert.equal(body, 76);
+  // スレッド: 上下の余白 16 + 枠 2 + 各コメント（見出し 18 + 間 2 + 本文）+ コメントの間 8
+  assert.equal(rows.find((r) => r.key === "t:T").height, 16 + 2 + (18 + 2 + body) + 8 + (18 + 2 + 19));
+  // 行のないスレッドは印の行 18 + 間 8 を足す
+  const gone = [{ id: "G", path: "a.js", line: null, side: "RIGHT", resolved: false, comments: [{ author: "v", body: "ok", createdAt: "" }] }];
+  assert.equal(rowsOf({ threads: gone, width: 624 }).find((r) => r.key === "t:G").height, 16 + 2 + 18 + 8 + (18 + 2 + 19));
+  // 書き溜め: 上下の余白 16 + 枠 2 + 見出し 18 + 間 4 + 本文
+  assert.equal(rows.find((r) => r.key === "d:d").height, 16 + 2 + 18 + 4 + body);
+});
+
+test("diffRows: keys are unique", () => {
+  const threads = [{ id: "T", path: "a.js", line: 1, side: "RIGHT", resolved: false, comments: [] }];
+  const drafts = [{ id: "d", path: "c.js", line: 1, side: "RIGHT", body: "" }];
+  const keys = rowsOf({ threads, drafts }).map((r) => r.key);
+  assert.equal(new Set(keys).size, keys.length);
+});
+
+test("scrollStepsForTop: the rows to reveal, frame by frame, so that the target row ends up at the top", () => {
+  const heights = [40, 18, 18, 18, 18, 18, 18, 10, 40, 18, 18, 18, 18];
+  // 上にある行（または今の上端の行）へは、その行をそのまま見せる（上の端に揃う）
+  assert.deepEqual(scrollStepsForTop(heights, 1, 100, 50), [1]);
+  assert.deepEqual(scrollStepsForTop(heights, 8, 158, 50), [8]);
+  // 下にある行（8 番は上端 158）。下端が 158 + 60 = 218 以下の一番後ろの行（9 番、下端 216）を見せる
+  assert.deepEqual(scrollStepsForTop(heights, 8, 0, 60), [9]);
+  // 行が足りない（リストの終わりまで見えている）ときは、それ以上動かせないので最後の行
+  assert.deepEqual(scrollStepsForTop(heights, 8, 0, 500), [12]);
+  // 目的の行が表示の高さより高いときは、その行
+  assert.deepEqual(scrollStepsForTop([10, 100, 10], 1, 0, 50), [1]);
+  // 目的の行が見えていて次の行が高い（1 回では上端に揃えられない）ときは、表示の外の最初の行を見せて
+  // 目的の行を上へ追い越させ、次のフレームで目的の行を見せる
+  assert.deepEqual(scrollStepsForTop([100, 40, 300, 50, 50], 1, 0, 200), [2, 1]);
+  // 目的の行が表示の外でも、1 回では上端から 18px より離れてしまう（次の行が高い）ときは 2 回に分ける
+  assert.deepEqual(scrollStepsForTop([500, 40, 300, 50], 1, 0, 200), [2, 1]);
+  // 1 回で上端から 18px 以内に来るなら 1 回（下端 594、揃えたい位置 600）
+  assert.deepEqual(scrollStepsForTop([500, 40, 18, 18, 18, 300], 1, 0, 100), [4]);
+});
+
+test("diffRows: resolved threads are not shown", () => {
+  const c = [{ author: "u", body: "x", createdAt: "" }];
+  const threads = [
+    { id: "R", path: "a.js", line: 2, side: "RIGHT", resolved: true, comments: c },
+    { id: "U", path: "a.js", line: 2, side: "RIGHT", resolved: false, comments: c },
+    { id: "RG", path: "c.js", line: null, side: "RIGHT", resolved: true, comments: c },
+  ];
+  assert.deepEqual(rowsOf({ threads }).filter((r) => r.kind === "thread").map((r) => r.key), ["t:U"]);
+});
+
+test("commentCounts: unresolved thread comments plus drafts, per file", () => {
+  const files = [{ path: "a.js" }, { path: "b.js" }];
+  const threads = [
+    { path: "a.js", resolved: false, comments: [{}, {}] },
+    { path: "a.js", resolved: true, comments: [{}] },
+    { path: "gone.js", resolved: false, comments: [{}] },
+  ];
+  const drafts = [{ path: "b.js" }, { path: "a.js" }];
+  assert.deepEqual(commentCounts(files, threads, drafts), [3, 1]);
+  assert.deepEqual(commentCounts(files, [], []), [0, 0]);
 });

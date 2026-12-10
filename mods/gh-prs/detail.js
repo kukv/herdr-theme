@@ -3,8 +3,8 @@ import { InputState, ScrollHandle, Textarea, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme } from "herdr";
 import {
   PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
-  groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
-  rerunFailedArgs, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
+  groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, opSettled, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
+  rerunFailedArgs, reviewTabProps, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
 import { renderOverview } from "./overview.js";
 import { button, countTag, panelHeader } from "./ui.js";
@@ -25,7 +25,7 @@ export function openDetail(view, repo, number, cx) {
   closeDetail(view);
   view.state.detail = {
     repo, number, phase: "loading", pr: null, message: "", gen: 0,
-    busy: null, opError: "", confirm: null, confirmGen: 0,
+    busy: null, settling: null, opError: "", confirm: null, confirmGen: 0,
     method: null, methodOpen: false, admin: false, closing: false, openResolved: new Set(),
     expanded: new Set(), logs: new Map(),
   };
@@ -56,49 +56,59 @@ function syncReplies(view, pr) {
   }
 }
 
-// 詳細を取り直す。古い取得の結果は捨てる
+// 詳細を取り直す。古い取得の結果は捨てる。取り直しが終わると resolve する
 export function loadDetail(view, cx) {
   const d = view.state.detail;
-  if (!d) return;
+  if (!d) return Promise.resolve();
   const gen = ++d.gen;
   cx.notify();
-  cx.spawn(async (cx) => {
-    const { owner, name } = splitRepo(d.repo);
-    let r;
+  return new Promise((resolve) => cx.spawn(async (cx) => {
     try {
-      r = await view.gh.graphql(PR_DETAIL_QUERY, { owner, name, number: d.number });
-    } catch (e) {
-      r = { state: "error", message: String(e?.message ?? e) };
+      await fetchDetail(view, cx, d, gen);
+    } finally {
+      resolve();
     }
-    if (view.state.detail !== d || d.gen !== gen) return;
-    let pr = null;
-    if (r.state === "ok") {
-      try {
-        pr = parsePrDetail(r.data, d.repo);
-      } catch {
-        r = { state: "error", message: "Pull request not found." };
-      }
-    }
-    if (pr) {
-      // 初めて読めたときは、デザインどおり失敗したジョブのログを開いておく
-      if (!d.pr) for (const id of autoExpandJobs(pr.checks)) openLog(view, cx, id);
-      d.pr = pr;
-      d.phase = "ready";
-      d.opError = "";
-      if (!pr.mergeMethods.includes(d.method)) d.method = pr.mergeMethods[0] ?? null;
-      syncReplies(view, pr);
-    } else if (d.pr) {
-      d.opError = r.message || "Could not reload the pull request.";
-    } else {
-      d.phase = r.state;
-      d.message = r.message ?? "";
-    }
-    cx.notify();
-  });
+  }));
 }
 
-// 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す
-export function runOp(view, cx, key, task, onOk) {
+async function fetchDetail(view, cx, d, gen) {
+  const { owner, name } = splitRepo(d.repo);
+  let r;
+  try {
+    r = await view.gh.graphql(PR_DETAIL_QUERY, { owner, name, number: d.number });
+  } catch (e) {
+    r = { state: "error", message: String(e?.message ?? e) };
+  }
+  if (view.state.detail !== d || d.gen !== gen) return;
+  let pr = null;
+  if (r.state === "ok") {
+    try {
+      pr = parsePrDetail(r.data, d.repo);
+    } catch {
+      r = { state: "error", message: "Pull request not found." };
+    }
+  }
+  if (pr) {
+    // 初めて読めたときは、デザインどおり失敗したジョブのログを開いておく
+    if (!d.pr) for (const id of autoExpandJobs(pr.checks)) openLog(view, cx, id);
+    d.pr = pr;
+    d.phase = "ready";
+    d.opError = "";
+    if (!pr.mergeMethods.includes(d.method)) d.method = pr.mergeMethods[0] ?? null;
+    syncReplies(view, pr);
+  } else if (d.pr) {
+    d.opError = r.message || "Could not reload the pull request.";
+  } else {
+    d.phase = r.state;
+    d.message = r.message ?? "";
+  }
+  cx.notify();
+}
+
+// 書き込み操作を 1 つずつ実行する。成功したら取り直し、失敗したら message を出す。
+// settle を渡すと、PR の状態が変わるまで間をおいて取り直す。その間 busy は "settling"、settling は settle のまま。
+// Close の入力欄は Closing… を見せるため、取り直しが終わるまで閉じない
+export function runOp(view, cx, key, task, onOk, settle) {
   const d = view.state.detail;
   if (!d || d.busy) return;
   d.busy = key;
@@ -113,6 +123,14 @@ export function runOp(view, cx, key, task, onOk) {
       r = { state: "error", message: String(e?.message ?? e) };
     }
     if (view.state.detail !== d) return;
+    if (r.state === "ok" && settle) {
+      d.busy = "settling";
+      d.settling = settle;
+      if (onOk) onOk(cx);
+      cx.notify();
+      await settleDetail(view, cx, d, settle);
+      return;
+    }
     d.busy = null;
     if (r.state === "ok") {
       if (onOk) onOk(cx);
@@ -122,6 +140,30 @@ export function runOp(view, cx, key, task, onOk) {
     }
     cx.notify();
   });
+}
+
+// 直後の GraphQL は古い状態を返すことがあるので、変わるまで SETTLE_MS おきに最大 SETTLE_TRIES 回取り直す
+async function settleDetail(view, cx, d, settle) {
+  for (let i = 0; i < SETTLE_TRIES; i++) {
+    if (i > 0) await cx.sleep(SETTLE_MS);
+    if (view.state.detail !== d) return;
+    await loadDetail(view, cx);
+    if (view.state.detail !== d) return;
+    if (opSettled(settle, d.pr.state)) {
+      d.busy = null;
+      d.settling = null;
+      d.closing = false;
+      view.refresh(cx);
+      cx.notify();
+      return;
+    }
+  }
+  d.busy = null;
+  d.settling = null;
+  d.closing = false;
+  d.opError = "GitHub has not updated yet. Reload to check.";
+  view.refresh(cx);
+  cx.notify();
 }
 
 // このマシンのスペースと、そのフォルダにある clone を集める。git は読むだけ。失敗したフォルダは飛ばす
@@ -262,8 +304,9 @@ function topBar(view) {
         .child(svg("mods/gh-prs/external.svg").size(13)))));
 }
 
-function titleBlock(pr) {
+function titleBlock(view, pr) {
   const t = theme();
+  const d = view.state.detail;
   const mono = String(settings().font_family);
   const [label, color] = {
     MERGED: ["Merged", t.ansi5],
@@ -282,7 +325,18 @@ function titleBlock(pr) {
       .child(`${pr.author} wants to merge ${pr.commitCount} commit${pr.commitCount === 1 ? "" : "s"} into`)
       .child(div().font_family(mono).text_color(t.foreground).child(pr.baseRefName))
       .child("from")
-      .child(div().font_family(mono).text_color(t.foreground).child(pr.headRefName)));
+      .child(div().font_family(mono).text_color(t.foreground).child(pr.headRefName)))
+    .child(h_flex().gap(8)
+      .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
+        .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
+      { h: 28, px: 10, kind: "primary", disabled: d.busy !== null, onClick: act(view, (_e, cx) => openWorktree(view, cx)) }))
+      .when(pr.state === "OPEN", (el) => el.child(button("gh-prs-review", "Review",
+        {
+          h: 28, px: 10,
+          onClick: act(view, () => run("tab.new", {
+            name: `#${pr.number} review`, mod: "gh-prs", props: reviewTabProps(d.repo, pr.number),
+          })),
+        }))));
 }
 
 // タブの件数: Commits はコミット数、Checks は passed/total（失敗があれば赤）
@@ -525,15 +579,7 @@ function footer(view) {
   return v_flex().flex_none()
     .when(d.opError !== "", (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.ansi1)
       .border_t_1().border_color(t.border).child(d.opError)))
-    .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)))
-    .child(h_flex().gap(8).p(10)
-      .when(view.state.detailTab !== "overview", (el) => el.border_t_1().border_color(t.border))
-      .child(button("gh-prs-open-worktree", h_flex().gap(6).items_center()
-        .child(svg("mods/gh-prs/branch.svg").size(13)).child("Open in worktree"),
-      {
-        grow: true, h: 32, kind: "primary", disabled: d.busy !== null,
-        onClick: act(view, (_e, cx) => openWorktree(view, cx)),
-      })));
+    .when(view.state.detailTab === "overview", (el) => el.child(commentBar(view)));
 }
 
 // PR の詳細: 戻る、タイトル、タブ、中身、下部の操作
@@ -545,7 +591,7 @@ export function renderDetail(view, cx) {
     .child(topBar(view));
   if (!d.pr) return root.child(stateMessage(view));
   return root
-    .child(titleBlock(d.pr))
+    .child(titleBlock(view, d.pr))
     .child(tabs(view))
     .child(v_flex().id("gh-prs-detail-body").flex_1().min_h(0).overflow_y_scrollbar().p(14)
       .when(view.state.detailTab === "overview", (el) => el.child(renderOverview(view, cx)))

@@ -1,16 +1,21 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { ScrollHandle, VirtualListScrollHandle, h_flex, v_flex } from "gpui-base";
 import { exec, settings, theme } from "herdr";
-import { collapsedFiles, commitArgs, limitPatch, parseCommitFiles, patchLines, relativeTime, tintBg } from "./model.js";
+import { diffViewWidth, renderDiffList, scrollToFile } from "./diff.js";
+import { renderTree, treeToggle } from "./tree.js";
+import { loadErrorView, loadingView } from "./card.js";
+import { commitArgs, contentWidth, diffRows, numberedPatchLines, parseCommitFiles, relativeTime } from "./model.js";
 
 const COMMIT_TIMEOUT = 60000;
-// 大きなコミットで描画が止まらないよう、1 ファイルの行数と、最初から開いておく行数の合計を抑える
-const MAX_FILE_LINES = 300;
-const OPEN_BUDGET = 1500;
 
 // herdr のメインのタブに開くコミットの画面。props は commitTabProps(repo, sha)
 export function initCommitTab(view, p, cx) {
-  view.commit = { repo: p.repo, sha: p.sha, phase: "loading", data: null, message: "", collapsed: new Set() };
+  view.commit = {
+    repo: p.repo, sha: p.sha, phase: "loading", data: null, message: "", collapsed: new Set(),
+    tree: { collapsed: new Set(), hidden: false },
+    // diff の仮想リスト。rows は diffRows の行（開閉で作り直す）
+    list: { viewWidth: 0, shift: false, handle: VirtualListScrollHandle.new(), xHandle: ScrollHandle.new() }, rows: null,
+  };
   loadCommit(view, cx);
 }
 
@@ -28,7 +33,11 @@ function loadCommit(view, cx) {
     if (r.state === "ok") {
       try {
         c.data = parseCommitFiles(r.stdout);
-        c.collapsed = collapsedFiles(c.data.files, OPEN_BUDGET, MAX_FILE_LINES);
+        c.collapsed = new Set();
+        // diff の行と中身の幅は読み込み時に 1 回だけ作る
+        c.patches = c.data.files.map((f) => numberedPatchLines(f.patch));
+        c.textWidth = contentWidth(c.patches, 0);
+        c.rows = null;
         c.phase = "ready";
       } catch {
         c.phase = "error";
@@ -53,7 +62,8 @@ function header(view) {
       .child(h_flex().id("gh-prs-commit-browser").flex_none().size(28).rounded(6).items_center().justify_center()
         .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
         .on_click(() => exec("open", [d.url]).catch(() => {}))
-        .child(svg("mods/gh-prs/external.svg").size(13))))
+        .child(svg("mods/gh-prs/external.svg").size(13)))
+      .child(treeToggle(c.tree, "gh-prs-commit")))
     .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted)
       .child(div().child(d.author))
       .when(d.date !== null, (el) => el.child(div().child(`· ${relativeTime(d.date, Date.now())}`)))
@@ -67,74 +77,58 @@ function header(view) {
       .child(div().text_color(t.ansi1).child(`−${d.deletions}`)));
 }
 
-function patchView(view, f, i) {
-  const t = theme();
-  const { lines, hidden } = limitPatch(patchLines(f.patch), MAX_FILE_LINES);
-  if (lines.length === 0) {
-    return div().px(12).py(8).text_size(12).text_color(t.muted).child("No diff to show (binary or too large).");
+function commitRows(c) {
+  if (c.rows === null) {
+    c.rows = diffRows({
+      files: c.data.files, patches: c.patches, collapsed: c.collapsed,
+      drafts: [], outdated: new Set(), threads: [], width: diffViewWidth(c.list),
+    });
   }
-  const look = {
-    hunk: (el) => el.bg(t.raised).text_color(t.muted),
-    add: (el) => el.bg(tintBg(t.ansi2, 0.22)).text_color(t.foreground),
-    del: (el) => el.bg(tintBg(t.ansi1, 0.22)).text_color(t.foreground),
-    context: (el) => el.text_color(t.foreground),
-  };
-  return v_flex()
-    .child(h_flex().id(`gh-prs-patch-${i}`).items_start().overflow_x_scrollbar().bg(t.background)
-      .font_family(String(settings().font_family)).text_size(11.5).line_height("18px")
-      .child(v_flex().flex_none().min_w_full()
-        .children(lines.map((l) => look[l.kind](div().px(12).whitespace_nowrap().child(l.text === "" ? " " : l.text))))))
-    .when(hidden > 0, (el) => el.child(div().px(12).py(8).text_size(12)
-      .child(div().id(`gh-prs-patch-more-${i}`).text_color(t.accent).cursor_pointer()
-        .on_click(() => exec("open", [view.commit.data.url]).catch(() => {}))
-        .child(`${hidden} more lines — view on GitHub ↗`))));
+  return c.rows;
 }
 
-function fileCard(view, f, i) {
-  const t = theme();
-  const c = view.commit;
-  const open = !c.collapsed.has(i);
-  const name = f.previous ? `${f.previous} → ${f.path}` : f.path;
-  return v_flex().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(h_flex().id(`gh-prs-file-${i}`).h(36).px(12).gap(8).items_center().bg(t.raised).cursor_pointer()
-      .when(open, (el) => el.border_b_1().border_color(t.border))
-      .on_click((_e, cx) => {
-        if (open) c.collapsed.add(i);
-        else c.collapsed.delete(i);
-        cx.notify();
-      })
-      .child(svg(`mods/gh-prs/${open ? "chevron-down" : "chevron-right"}.svg`).flex_none().size(12).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().font_family(String(settings().font_family)).text_size(12).child(name))
-      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(f.status))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi2).child(`+${f.additions}`))
-      .child(div().flex_none().text_size(11.5).text_color(t.ansi1).child(`−${f.deletions}`)))
-    .when(open, (el) => el.child(patchView(view, f, i)));
+// ツリーで選んだファイルを開き、その見出しが上に来るまでスクロールする
+function showFile(c, i, cx) {
+  c.collapsed.delete(i);
+  c.rows = null;
+  scrollToFile(c.list, commitRows(c), i, cx);
+  cx.notify();
 }
 
-// コミットの画面: 見出しと、変更ファイルごとの diff
+function clickRow(c, row, cx) {
+  if (row.kind !== "file") return;
+  if (row.open) c.collapsed.add(row.file);
+  else c.collapsed.delete(row.file);
+  c.rows = null;
+  cx.notify();
+}
+
+// コミットの画面: 見出しと、左にファイルのツリー、右に変更ファイルごとの diff
 export function renderCommitTab(view, _cx) {
   const t = theme();
   const c = view.commit;
   const root = v_flex().size_full().bg(t.surface).text_size(13).text_color(t.foreground);
-  if (!c || c.phase === "loading") {
-    return root.child(h_flex().px(16).py(24).gap(6).text_size(12).text_color(t.muted)
-      .child(div().frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))
-      .child("Loading commit…"));
-  }
+  if (!c || c.phase === "loading") return root.child(loadingView("Loading commit…"));
   if (c.phase !== "ready") {
-    const text = {
-      "not-found": "gh was not found.",
-      "not-logged-in": "gh is not logged in. Run gh auth login in a terminal.",
-    }[c.phase] ?? (c.message || "Unknown error");
-    return root.child(v_flex().px(16).py(24).gap(8).text_size(12).text_color(t.muted)
-      .child(div().text_color(t.foreground).child("Could not load the commit."))
-      .child(div().child(text))
-      .child(h_flex().child(h_flex().id("gh-prs-commit-retry").h(28).px(12).rounded(7).items_center()
-        .border_1().border_color(t.input).text_color(t.foreground).cursor_pointer()
-        .on_click((_e, cx) => loadCommit(view, cx)).child("Retry"))));
+    return root.child(loadErrorView({
+      title: "Could not load the commit.", phase: c.phase, message: c.message,
+      retryId: "gh-prs-commit-retry", onRetry: (cx) => loadCommit(view, cx),
+    }));
   }
   return root
     .child(header(view))
-    .child(v_flex().id("gh-prs-commit-files").flex_1().min_h(0).overflow_y_scrollbar().p(14).gap(10)
-      .children(c.data.files.map((f, i) => fileCard(view, f, i))));
+    .child(h_flex().flex_1().min_h(0).items_start()
+      .when(!c.tree.hidden, (el) => el.child(renderTree(c.tree, c.data.files, {
+        idPrefix: "gh-prs-commit",
+        onFile: (i, cx) => showFile(c, i, cx),
+      })))
+      .child(renderDiffList({
+        id: "gh-prs-commit-diff", list: c.list, files: c.data.files, rows: commitRows(c),
+        width: Math.max(diffViewWidth(c.list), c.textWidth),
+        onClick: (row, _shift, cx) => clickRow(c, row, cx),
+        onResize: () => {
+          c.rows = null;
+        },
+        noPatchText: () => "No diff to show (binary or too large).",
+      })));
 }

@@ -1,18 +1,21 @@
 import { View, div } from "gpui-kit";
 import { props } from "herdr";
 import { renderMachinesMenu, renderRail } from "./rail.js";
+import { initSpaceMenu, initSpaces, renderSpaceMenu, renderSpaces } from "./spaces.js";
 import { initTop, renderTop } from "./tabs.js";
 
 // role（top / rail / spaces / agents）と menu（machines / space）ごとの描画は、各ファイルが増えたらここに足す。
-const ROLES = { top: renderTop, rail: renderRail };
-const MENUS = { machines: renderMachinesMenu };
+const ROLES = { top: renderTop, rail: renderRail, spaces: renderSpaces };
+const MENUS = { machines: renderMachinesMenu, space: renderSpaceMenu };
 
 const pick = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : null);
 
 export default class Workbench extends View {
-  init(_props, _cx) {
+  init(_props, cx) {
     const p = props();
-    if (!p?.menu && p?.role === "top") initTop(this);
+    if (p?.menu === "space") initSpaceMenu(this);
+    else if (!p?.menu && p?.role === "top") initTop(this);
+    else if (!p?.menu && p?.role === "spaces") initSpaces(this, cx);
   }
 
   render(cx) {

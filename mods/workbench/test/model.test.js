@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentsDot, findNode, machineCommand, panelState, prBadge, toggleCommands } from "../model.js";
+import {
+  agentsDot, dropMove, findNode, formatShortcut, machineCommand, panelState, prBadge, toggleCommands,
+} from "../model.js";
 
 const layout = (hidden, active) => ({
   id: "root",
@@ -71,4 +73,27 @@ test("machineCommand は、そのマシンのスペースがあれば選び、�
   assert.deepEqual(machineCommand(spaces, null), ["space.select", { id: "s1" }]);
   assert.deepEqual(machineCommand(spaces, "other"), ["space.new", { machine: "other" }]);
   assert.deepEqual(machineCommand([], null), ["space.new", { machine: "" }]);
+});
+
+test("formatShortcut", () => {
+  assert.equal(formatShortcut("cmd-shift-p", true), "⇧⌘P");
+  assert.equal(formatShortcut("ctrl-shift-p", false), "Ctrl+Shift+P");
+  assert.equal(formatShortcut(undefined, true), null);
+});
+
+test("formatShortcut: mac 以外では cmd を Ctrl と書き、mac では ⌃⌥⇧⌘ の順に並べる", () => {
+  assert.equal(formatShortcut("cmd-shift-p", false), "Ctrl+Shift+P");
+  assert.equal(formatShortcut("cmd-alt-ctrl-k", true), "⌃⌥⌘K");
+});
+
+test("formatShortcut: キー名が取れない（cmd-- など）ときは null", () => {
+  assert.equal(formatShortcut("cmd--", true), null);
+});
+
+test("dropMove", () => {
+  assert.deepEqual(dropMove(["a", "b", "c"], "a", "c"), { id: "a", index: 3 });
+  assert.deepEqual(dropMove(["a", "b", "c"], "c", "a"), { id: "c", index: 1 });
+  assert.equal(dropMove(["a", "b"], "a", "a"), null);
+  assert.equal(dropMove(["a", "b"], "a", null), null);
+  assert.equal(dropMove(["a", "b"], "x", "b"), null);
 });

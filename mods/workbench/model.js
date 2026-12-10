@@ -45,3 +45,25 @@ export function machineCommand(spaces, name) {
   const found = spaces.find((s) => s.machine === name);
   return found ? ["space.select", { id: found.id }] : ["space.new", { machine: name ?? "" }];
 }
+
+// keys() の "cmd-shift-p" を表示用にする。mac は ⌃⌥⇧⌘ の順に記号で、それ以外は "Ctrl+Shift+P"（cmd は Ctrl）。
+const MAC_MODS = [["ctrl", "⌃"], ["alt", "⌥"], ["shift", "⇧"], ["cmd", "⌘"]];
+const PC_MODS = [["ctrl", "Ctrl"], ["cmd", "Ctrl"], ["alt", "Alt"], ["shift", "Shift"]];
+
+export function formatShortcut(keys, mac) {
+  if (typeof keys !== "string" || keys === "") return null;
+  const parts = keys.split("-");
+  const key = parts.pop();
+  if (key === "") return null;
+  const label = key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1);
+  const mods = [...new Set((mac ? MAC_MODS : PC_MODS).filter(([m]) => parts.includes(m)).map(([, s]) => s))];
+  return mac ? mods.join("") + label : [...mods, label].join("+");
+}
+
+// ids の中で from を to の位置へ動かす命令の引数。index は 1 始まり。動かす必要が無ければ null。
+export function dropMove(ids, from, to) {
+  if (to == null || from === to) return null;
+  const index = ids.indexOf(to);
+  if (index < 0 || !ids.includes(from)) return null;
+  return { id: from, index: index + 1 };
+}

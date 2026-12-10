@@ -1,8 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { TextView, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
-import { exec, settings, theme, window } from "herdr";
+import { exec, settings, spaces, theme, window } from "herdr";
 import {
-  ISSUE_DETAIL_QUERY, avatarColor, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
+  ISSUE_DETAIL_QUERY, avatarColor, detailTabName, detailTabShown, issueCloseArgs, issueCommentArgs, issueTimeline, mentionReply, parseIssueDetail,
   relativeTime, splitRepo, tintBg,
 } from "./model.js";
 import { labelTag } from "./list.js";
@@ -21,7 +21,8 @@ export function initDetailTab(view, p, cx) {
   };
   loadDetail(view, cx);
   cx.timer.every(DETAIL_INTERVAL, (cx) => {
-    if (window()?.visible !== false && view.state.detail.busy === null) loadDetail(view, cx);
+    if (window()?.visible === false || !detailTabShown(spaces(), detailTabName(p.repo, p.number))) return;
+    if (view.state.detail.busy === null) loadDetail(view, cx);
   });
 }
 

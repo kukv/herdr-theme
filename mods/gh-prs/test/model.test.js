@@ -10,6 +10,7 @@ import {
   detailTabName,
   detailTabProps,
   findDetailTab,
+  detailTabShown,
   relativeTime,
   avatarColor,
   tintBg,
@@ -143,6 +144,17 @@ test("findDetailTab: a named tab with a pane of the mod, in any space", () => {
   assert.deepEqual(findDetailTab(spaces, panes, "o/r#12", "gh-prs"), { spaceId: "s2", tabId: "t3" });
   assert.equal(findDetailTab(spaces, panes, "o/r#12", "gh-issues"), null);
   assert.equal(findDetailTab(spaces, panes, "o/r#13", "gh-prs"), null);
+});
+
+test("detailTabShown: the named tab is the active tab of the active space", () => {
+  const spaces = (active, tabActive) => [
+    { id: "s1", active: !active, tabs: [{ id: "t1", name: "o/r#12", named: true, active: true }] },
+    { id: "s2", active, tabs: [{ id: "t2", name: "o/r#12", named: true, active: tabActive }] },
+  ];
+  assert.equal(detailTabShown(spaces(true, true), "o/r#12"), true);
+  assert.equal(detailTabShown(spaces(true, false), "o/r#12"), false);
+  assert.equal(detailTabShown([{ id: "s", active: true, tabs: [{ name: "o/r#12", named: false, active: true }] }], "o/r#12"), false);
+  assert.equal(detailTabShown([], "o/r#12"), false);
 });
 
 test("parseCommand rejects malformed input", () => {

@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { InputState, ScrollHandle, Textarea, TextareaState, h_flex, v_flex } from "gpui-base";
 import { exec, openOverlay, panes, run, settings, spaces, theme, window } from "herdr";
 import {
-  PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, failedRunIds, fetchErrorLine,
+  PR_DETAIL_QUERY, autoExpandJobs, checkTotals, commentArgs, commitTabProps, detailTabName, detailTabShown, failedRunIds, fetchErrorLine,
   groupCommitsByDate, hasLog, jobLogArgs, logErrorMessage, opSettled, parsePrDetail, parseRemotes, parseWorktreeList, relativeTime,
   rerunFailedArgs, SETTLE_MS, SETTLE_TRIES, splitRepo, stripAnsi, tailLines, tintBg, worktreePlan,
 } from "./model.js";
@@ -33,7 +33,8 @@ export function initDetailTab(view, p, cx) {
   openDetail(view, p.repo, p.number, cx);
   if (p.view === "review") selectDetailTab(view, "review", cx);
   cx.timer.every(DETAIL_INTERVAL, (cx) => {
-    if (window()?.visible !== false && view.state.detail?.busy === null) loadDetail(view, cx);
+    if (window()?.visible === false || !detailTabShown(spaces(), detailTabName(p.repo, p.number))) return;
+    if (view.state.detail?.busy === null) loadDetail(view, cx);
   });
 }
 

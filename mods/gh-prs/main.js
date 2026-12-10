@@ -89,6 +89,8 @@ export default class GhPrs extends View {
   refresh(cx) {
     // 詳細のタブでは、merge / close のあとに一覧へ取り直しを頼む（表示中のコピーに届き、このタブ自身にも届く）
     if (this.isDetail) {
+      // 自分にも届く分は読み飛ばす（取り直すと settle の「GitHub has not updated yet」が消えるため）
+      this.skipRefresh = true;
       run("gh-prs.refresh");
       return;
     }
@@ -146,8 +148,10 @@ export default class GhPrs extends View {
     if (this.isDetail) {
       // refresh は取り直すだけにする（ここで run("gh-prs.refresh") を送ると自分に届き続ける）
       const d = this.state.detail;
-      if (c.kind === "refresh" && d?.busy === null) loadDetail(this, cx);
-      else if (c.kind === "tab" && DETAIL_TABS.some((t) => t.key === c.name)) selectDetailTab(this, c.name, cx);
+      if (c.kind === "refresh") {
+        if (this.skipRefresh) this.skipRefresh = false;
+        else if (d?.busy === null) loadDetail(this, cx);
+      } else if (c.kind === "tab" && DETAIL_TABS.some((t) => t.key === c.name)) selectDetailTab(this, c.name, cx);
       return;
     }
     if (c.kind === "refresh") this.refresh(cx);

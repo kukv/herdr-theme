@@ -184,6 +184,12 @@ export function findDetailTab(spaces, panes, name, mod) {
   return null;
 }
 
+// 名前を付けたそのタブが、表示中のスペースで選ばれているか（隠れている詳細のタブは取り直さない）
+export function detailTabShown(spaces, name) {
+  const space = spaces.find((s) => s.active);
+  return space?.tabs.some((t) => t.active && t.named && t.name === name) ?? false;
+}
+
 // --- end shared ---
 
 export const ISSUE_TABS = [

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gitFolder, gitTail, gitWatch, needsRefresh, spaceMark } from "../spaces-model.js";
+import {
+  activeRow, cleanFolders, gitFolder, gitTail, gitWatch, needsRefresh, readFolders, spaceMark, visibleRows,
+} from "../spaces-model.js";
 
 test("gitTail: worktree はブランチを省き、ahead を出す", () => {
   assert.equal(gitTail("sorted-raven", { repo: "widgets", branch: "worktree-sorted-raven", ahead: 8, behind: 0 }), "widgets ↑8");
@@ -69,4 +71,48 @@ test("needsRefresh: 最初、一覧の変化、working から変わったとき"
   // working になっただけでは取り直さない
   const idle = gitWatch(spaces, [], []);
   assert.equal(needsRefresh(idle, gitWatch(spaces, [], agents)), false);
+});
+
+const S = (id, extra = {}) => ({ id, name: id, active: false, status: "idle", tabs: [], ...extra });
+
+test("readFolders: null や配列以外は空、壊れた要素は捨てて既定で埋める", () => {
+  assert.deepEqual(readFolders(null), []);
+  assert.deepEqual(readFolders({ a: 1 }), []);
+  assert.deepEqual(readFolders([{ name: "x" }, { id: "f1" }]),
+    [{ id: "f1", name: "Folder", color: null, collapsed: false, spaces: [] }]);
+});
+
+test("readFolders: 同じスペースが 2 つのフォルダにあれば先のフォルダだけ", () => {
+  const r = readFolders([{ id: "a", spaces: ["s1"] }, { id: "b", spaces: ["s1", "s2"] }]);
+  assert.deepEqual(r.map((f) => f.spaces), [["s1"], ["s2"]]);
+});
+
+test("cleanFolders: 閉じたスペースの id を取り除く", () => {
+  const f = readFolders([{ id: "a", spaces: ["s1", "gone"] }]);
+  assert.deepEqual(cleanFolders(f, ["s1"])[0].spaces, ["s1"]);
+});
+
+test("visibleRows: フォルダ → 中 → 外（herdr 順）。閉じたフォルダの中は描かない", () => {
+  const spaces = [S("s1"), S("s2", { active: true }), S("s3", { status: "blocked" }), S("s4")];
+  const folders = readFolders([
+    { id: "a", spaces: ["s3", "s1", "gone"] },
+    { id: "b", collapsed: true, spaces: ["s2"] },
+  ]);
+  const rows = visibleRows(spaces, folders);
+  assert.deepEqual(rows.map((r) => r.kind === "folder" ? `F:${r.folder.id}` : r.space.id),
+    ["F:a", "s3", "s1", "F:b", "s4"]);
+  assert.equal(rows[0].count, 2);
+  assert.equal(rows[0].blocked, true);
+  assert.equal(rows[3].active, true);
+  assert.equal(rows[1].folder, "a");
+  assert.equal(rows[4].folder, null);
+});
+
+test("activeRow: 選択中のスペース、閉じたフォルダの中なら見出し", () => {
+  const spaces = [S("s1"), S("s2", { active: true })];
+  const open = visibleRows(spaces, readFolders([{ id: "a", spaces: ["s2"] }]));
+  assert.equal(activeRow(open), 1);
+  const closed = visibleRows(spaces, readFolders([{ id: "a", collapsed: true, spaces: ["s2"] }]));
+  assert.equal(activeRow(closed), 0);
+  assert.equal(activeRow(visibleRows([S("s1")], [])), -1);
 });

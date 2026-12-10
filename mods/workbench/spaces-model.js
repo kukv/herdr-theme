@@ -50,3 +50,55 @@ export function needsRefresh(prev, next) {
   if (prev.key !== next.key) return true;
   return prev.working.some((id) => !next.working.includes(id));
 }
+
+// フォルダ（shared("space.folders")）。壊れた値は空として扱い、欠けた値は既定で埋める。
+// 同じスペースが 2 つのフォルダにあれば先のフォルダだけに残す。
+export function readFolders(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const folders = [];
+  for (const f of value) {
+    if (!f || typeof f.id !== "string") continue;
+    const spaces = (Array.isArray(f.spaces) ? f.spaces : [])
+      .filter((id) => typeof id === "string" && !seen.has(id));
+    for (const id of spaces) seen.add(id);
+    folders.push({
+      id: f.id,
+      name: typeof f.name === "string" && f.name !== "" ? f.name : "Folder",
+      color: typeof f.color === "string" && f.color !== "" ? f.color : null,
+      collapsed: f.collapsed === true,
+      spaces,
+    });
+  }
+  return folders;
+}
+
+// 閉じられたスペースの id を取り除く。
+export function cleanFolders(folders, spaceIds) {
+  const alive = new Set(spaceIds);
+  return folders.map((f) => ({ ...f, spaces: f.spaces.filter((id) => alive.has(id)) }));
+}
+
+// 一覧に描く行: フォルダ（保存順）→ 中のスペース → フォルダの外のスペース（herdr 順）。
+// 閉じたフォルダの中は行にしない。
+export function visibleRows(spaces, folders) {
+  const byId = new Map(spaces.map((s) => [s.id, s]));
+  const inFolder = new Set();
+  const rows = [];
+  for (const folder of folders) {
+    const members = folder.spaces.map((id) => byId.get(id)).filter(Boolean);
+    for (const s of members) inFolder.add(s.id);
+    rows.push({
+      kind: "folder", folder, count: members.length,
+      active: members.some((s) => s.active), blocked: members.some((s) => s.status === "blocked"),
+    });
+    if (!folder.collapsed) for (const space of members) rows.push({ kind: "space", space, folder: folder.id });
+  }
+  for (const space of spaces) if (!inFolder.has(space.id)) rows.push({ kind: "space", space, folder: null });
+  return rows;
+}
+
+// 選択中のスペースの行。閉じたフォルダの中ならその見出し。無ければ -1。
+export function activeRow(rows) {
+  return rows.findIndex((r) => (r.kind === "space" ? r.space.active : r.folder.collapsed && r.active));
+}
